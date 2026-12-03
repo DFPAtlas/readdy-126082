@@ -3,15 +3,20 @@
 //
 // Read-only, live master-report signal for the QuickGuard site's autonomous
 // manager workflow. The report is produced by the n8n workflow
-// (workflow_id = SzPl8DDm3aBAAOjI, workflow_key = quickguard-autonomous-manager-01)
-// and persisted into `ai_site_manager_reports` by the workflow's own observer
-// (NOT by DFP Command). This store only READS the newest report — it never
-// triggers the workflow, never writes, and never changes any heartbeat.
+// (workflow_key = quickguard-autonomous-manager-01, currently workflow_id =
+// hd2rIh2umh83tydj) and persisted into `ai_site_manager_reports` by the
+// workflow's own observer (NOT by DFP Command). This store only READS the
+// newest report — it never triggers the workflow, never writes, and never
+// changes any heartbeat.
 //
 // SOURCE AUDIT:
 //   * `ai_site_manager_reports` — authoritative manager-report table.
-//   * The newest row for site_key = 'quickguard' + workflow_id = 'SzPl8DDm3aBAAOjI',
-//     ordered by observed_at DESC, then received_at DESC, limit 1.
+//   * The newest row for site_key = 'quickguard', ordered by observed_at DESC,
+//     then received_at DESC, limit 1. The newest row is read for the SITE, not
+//     pinned to a single workflow id: an n8n re-import changes a workflow's id,
+//     and a pinned id silently blinds the panel even while a current master
+//     keeps observing. The row's own workflow_id is still returned, so the
+//     surface can state which workflow produced it.
 //   * Read via the signed-in Supabase client under existing RLS.
 //
 // Honesty rules honoured here:
@@ -29,7 +34,10 @@ import { supabase } from '@/lib/supabase';
 
 // Stable, authoritative references (do not re-derive from names).
 export const QUICKGUARD_SITE_KEY = 'quickguard';
-export const QUICKGUARD_WORKFLOW_ID = 'SzPl8DDm3aBAAOjI';
+/** Registry fallback identity for the site's manager workflow. Reporting reads
+ *  are resolved by site key, so this value tracks the registry without pinning
+ *  the panel to one n8n id. */
+export const QUICKGUARD_WORKFLOW_ID = 'hd2rIh2umh83tydj';
 
 // --- Row shapes (minimal, privacy-safe projection only) ----------------------
 
@@ -137,7 +145,6 @@ export async function refreshManagerReportData(): Promise<void> {
         'id,site_key,workflow_id,execution_id,workflow_status,business_health,observed_at,received_at,report',
       )
       .eq('site_key', QUICKGUARD_SITE_KEY)
-      .eq('workflow_id', QUICKGUARD_WORKFLOW_ID)
       .order('observed_at', { ascending: false })
       .order('received_at', { ascending: false })
       .limit(1)

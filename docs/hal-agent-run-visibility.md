@@ -47,10 +47,10 @@ N8N_LOCAL_WORKFLOW_MAP='{"confirmed-workflow-id":"saved-dfp-workflow-key"}'
 N8N_SECONDARY_WORKFLOW_MAP={}
 ```
 
-Read-only registry inspection on 1 November 2026 found one saved candidate: workflow ID `SzPl8DDm3aBAAOjI`, registry key `quickguard-autonomous-manager-01`, agent QuickGuard Autonomous Manager 01 - State Supervisor, website QuickGuard, environment production. Its registry status is **not_verified**. The instance binding has not been checked against HAL's live n8n inventory, so no instance map is prefilled automatically. Verify that exact workflow ID inside hall-n8n before adding the following to its local map:
+Read-only registry inspection on 1 November 2026 found one saved candidate: workflow ID `SzPl8DDm3aBAAOjI`, registry key `quickguard-autonomous-manager-01`, agent QuickGuard Autonomous Manager 01 - State Supervisor, website QuickGuard, environment production. Its registry status is **not_verified**. The instance binding has not been checked against HAL's live n8n inventory, so no instance map is prefilled automatically. On 25 November 2026 that registry entry was re-pointed to the currently active master `hd2rIh2umh83tydj` (QuickGuard Master Agent v01.2 - Legacy Detection Fix) because the saved supervisor appears in no execution sample. Verify that exact workflow ID inside hall-n8n before adding the following to its local map:
 
 ```dotenv
-N8N_LOCAL_WORKFLOW_MAP='{"SzPl8DDm3aBAAOjI":"quickguard-autonomous-manager-01"}'
+N8N_LOCAL_WORKFLOW_MAP='{"hd2rIh2umh83tydj":"quickguard-autonomous-manager-01"}'
 ```
 
 Do not copy that association to leadgen_n8n without verifying that instance independently. To map additional workflows, use the existing approved workflow registry plus its agent_id/site_id assignments, then configure the confirmed n8n ID in the correct local instance map. Save agent/site identities in DFP rather than embedding display names in HAL configuration.

@@ -366,12 +366,12 @@ export default function ProjectDetail() {
       supabaseRef: infra.integration?.supabase_project_ref,
       runtimeNode: infra.integration?.runtime_node,
     },
-    anyLoadFailed: Object.keys(monitoring.errors).length > 0,
+    sourceErrors: monitoring.errors,
   });
   const monitoringStatusLabel = PROJECT_HEALTH_LABELS[monitoringSummary.health];
   const monitoringStatusDetail = monitoringSummary.activeAlerts > 0
     ? `${monitoringSummary.productionLabel} · ${monitoringSummary.activeAlerts} alert${monitoringSummary.activeAlerts > 1 ? 's' : ''}`
-    : monitoringSummary.productionLabel;
+    : `${monitoringSummary.productionLabel} · ${monitoringSummary.databaseLabel}`;
 
   const launchEvaluation = evaluateLaunch({
     project,
@@ -533,7 +533,7 @@ export default function ProjectDetail() {
       case 'build':
         return <BuildSection project={project} build={build} />;
       case 'infrastructure':
-        return <InfrastructureSection project={project} infra={infra} />;
+        return <InfrastructureSection project={project} infra={infra} onNavigate={selectSection} />;
       case 'github':
         return (
           <GitHubSection

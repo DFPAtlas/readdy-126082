@@ -7,8 +7,9 @@
 // NEWEST report per exact (site_key, workflow_id) mapping.
 //
 // Mapping resolution (stable IDs only — never display-name substrings):
-//   * The QuickGuard mapping is preserved verbatim (its wall contract is
-//     untouched) so its widget keeps rendering identically.
+//   * The QuickGuard mapping is seeded from the registry identity
+//     (quickguard-autonomous-manager-01, currently hd2rIh2umh83tydj) so its
+//     widget keeps rendering against the current master workflow.
 //   * Every other mapping comes from `ai_n8n_workflow_registry`: a workflow row
 //     with a `site_id` + `n8n_workflow_id` maps `ai_sites.site_key` →
 //     `n8n_workflow_id`. This is the explicit stored site/workflow mapping.
@@ -123,8 +124,8 @@ export function resolveSiteManagerReportMappings(): SiteManagerReportMapping[] {
     mappings.push({ siteKey, workflowId, label });
   };
 
-  // QuickGuard explicit mapping (preserve contract).
-  push(QUICKGUARD_SITE_KEY, QUICKGUARD_WORKFLOW_ID, 'QuickGuard Autonomous Manager');
+  // QuickGuard explicit mapping (registry identity, current master id).
+  push(QUICKGUARD_SITE_KEY, QUICKGUARD_WORKFLOW_ID, 'QuickGuard Master Agent v01.2');
 
   // n8n registry mappings (stable ids).
   for (const w of n8n.workflows) {

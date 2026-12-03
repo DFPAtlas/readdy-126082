@@ -1,9 +1,19 @@
 // ============================================================================
-// DFP COMMAND 10 — PROJECT MONITORING PURE HELPERS
+// DFP COMMAND — PROJECT MONITORING PURE HELPERS
 // ============================================================================
 // Derived operational-health logic only. No persistence, no side effects.
-// The core principle: NEVER manufacture a healthy state — configured ≠ healthy,
-// no-data ≠ green, stale ≠ online, failed query ≠ zero alerts.
+//
+// The status/timestamp contracts themselves live in `monitoringHealth` so the
+// exact same normalization is used by the UI, the summary and the executable
+// regression checks. This file only adapts stored rows + project config into
+// those pure helpers.
+//
+// Core principle: NEVER manufacture a healthy state.
+//   configured ≠ healthy
+//   no-data ≠ green
+//   stale success ≠ healthy
+//   failed query ≠ zero alerts
+//   one healthy row ≠ project healthy
 import { configured } from './infrastructureUtils';
 import type {
   MonitoredWebsite,
@@ -17,6 +27,43 @@ import type {
   ComponentState,
   NormalizedSeverity,
 } from './monitoringTypes';
+import {
+  DEFAULT_FRESHNESS_THRESHOLD_MINUTES,
+  MAX_CLOCK_SKEW_SECONDS,
+  ageMinutes as healthAgeMinutes,
+  aggregateStates,
+  checkObservation,
+  checkRowState,
+  databaseObservation,
+  databaseState as healthDatabaseState,
+  databaseTimestamps,
+  deriveHealth,
+  freshness as healthFreshness,
+  freshnessLabel as healthFreshnessLabel,
+  normalizeCheckStatus,
+  normalizeDatabaseStatus,
+  normalizeWebsiteStatus,
+  timestampKind,
+  websiteState as healthWebsiteState,
+} from './monitoringHealth';
+import type { DatabaseObservation, DatabaseStatus } from './monitoringHealth';
+
+export type {
+  ComponentState,
+  ProjectHealth,
+  Freshness,
+  DatabaseObservation,
+  DatabaseStatus,
+} from './monitoringHealth';
+
+export {
+  MAX_CLOCK_SKEW_SECONDS,
+  normalizeDatabaseStatus,
+  normalizeWebsiteStatus,
+  normalizeCheckStatus,
+  databaseTimestamps,
+  databaseObservation,
+};
 
 // ─── Status helpers ─────────────────────────────────────────────────────────
 
@@ -53,41 +100,137 @@ export const SEVERITY_ORDER: Record<NormalizedSeverity, number> = {
   UNKNOWN: 5,
 };
 
-// ─── Freshness (display heuristic — last-check age) ─────────────────────────
+// ─── Freshness (real check age, tuned to the 5-minute heartbeat) ───────────
 
-export type Freshness = 'fresh' | 'stale' | 'none';
+/** Website checks run every 5 minutes and the database heartbeat every 5
+ *  minutes. A 15-minute default tolerates two missed cycles, then the data is
+ *  reported as stale. Configurable via a public build-time env value. */
+export const DEFAULT_FRESHNESS_THRESHOLD = DEFAULT_FRESHNESS_THRESHOLD_MINUTES;
 
-/** A conservative, clearly-labelled staleness indicator (> 24h). This is a
- *  display freshness helper only — it does not replace any existing stale
- *  threshold used by AI Runtime Health. */
-export const STALE_THRESHOLD_HOURS = 24;
+function resolveFreshnessThresholdMinutes(): number {
+  const raw = (import.meta.env.VITE_PUBLIC_MONITORING_FRESHNESS_MINUTES as string | undefined) ?? '';
+  const parsed = Number(raw);
+  if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  return DEFAULT_FRESHNESS_THRESHOLD_MINUTES;
+}
 
+export const CHECK_FRESHNESS_THRESHOLD_MINUTES = resolveFreshnessThresholdMinutes();
+
+/** @deprecated Kept for older call sites; use CHECK_FRESHNESS_THRESHOLD_MINUTES. */
+export const STALE_THRESHOLD_HOURS = CHECK_FRESHNESS_THRESHOLD_MINUTES / 60;
+
+/** Age of a stored timestamp in minutes, or null when absent/invalid/future. */
+export function ageMinutes(at: string | null | undefined): number | null {
+  return healthAgeMinutes(at);
+}
+
+/** Freshness of a stored observation. Absent/invalid/future → 'none'. */
 export function freshness(
   lastCheckedAt: string | null | undefined,
-  thresholdHours = STALE_THRESHOLD_HOURS,
-): Freshness {
-  if (!lastCheckedAt) return 'none';
-  const t = new Date(lastCheckedAt).getTime();
-  if (Number.isNaN(t)) return 'none';
-  const ageMs = Date.now() - t;
-  if (ageMs > thresholdHours * 3600 * 1000) return 'stale';
-  return 'fresh';
+  thresholdMinutes = CHECK_FRESHNESS_THRESHOLD_MINUTES,
+): ReturnType<typeof healthFreshness> {
+  return healthFreshness(lastCheckedAt, thresholdMinutes);
+}
+
+export function freshnessLabel(
+  lastCheckedAt: string | null | undefined,
+  thresholdMinutes = CHECK_FRESHNESS_THRESHOLD_MINUTES,
+): string {
+  return healthFreshnessLabel(lastCheckedAt, thresholdMinutes);
+}
+
+/** Explicit reason a timestamp could not be used (missing / invalid / future). */
+export function timestampIssue(at: string | null | undefined): string | null {
+  const kind = timestampKind(at);
+  if (kind === 'ok') return null;
+  if (kind === 'missing') return 'no timestamp recorded';
+  if (kind === 'invalid') return 'timestamp is not a valid date';
+  return `timestamp is in the future beyond the ${MAX_CLOCK_SKEW_SECONDS}s clock-skew tolerance`;
 }
 
 // ─── Website / component state ─────────────────────────────────────────────
 
-export function websiteState(w: MonitoredWebsite): ComponentState {
-  switch (w.status) {
-    case 'online':
-      return 'UP';
-    case 'slow':
-      return 'DEGRADED';
-    case 'offline':
-    case 'error':
-      return 'DOWN';
-    default:
-      return 'UNKNOWN';
-  }
+/**
+ * Website reachability state.
+ *  - missing / invalid / implausible-future timestamp → UNKNOWN (all outcomes)
+ *  - fresh online → UP, fresh slow → DEGRADED, fresh offline/error → DOWN
+ *  - stale anything → STALE (last known), never a freshly verified outage
+ */
+export function websiteState(
+  w: MonitoredWebsite | null | undefined,
+  thresholdMinutes = CHECK_FRESHNESS_THRESHOLD_MINUTES,
+): ComponentState {
+  return healthWebsiteState(w, thresholdMinutes);
+}
+
+/** The last ATTEMPT timestamp for the database row (dates failed observations). */
+export function databaseObservationAt(monitor: SupabaseMonitor | undefined): string | null {
+  return databaseTimestamps(monitor).observationAt;
+}
+
+/** Last ATTEMPT that actually succeeded. Deliberately separate from the
+ *  observation timestamp: an older success must never date a newer failure. */
+export function databaseHeartbeatAt(monitor: SupabaseMonitor | undefined): string | null {
+  return databaseTimestamps(monitor).lastSuccessAt;
+}
+
+/** Latest attempt timestamp, whether it succeeded or not. */
+export function databaseAttemptAt(monitor: SupabaseMonitor | undefined): string | null {
+  return databaseTimestamps(monitor).lastAttemptAt;
+}
+
+/** Database health from the dedicated heartbeat only, using the real runner
+ *  vocabulary (healthy / degraded / offline / check_error) plus legacy aliases. */
+export function databaseState(
+  monitor: SupabaseMonitor | undefined,
+  thresholdMinutes = CHECK_FRESHNESS_THRESHOLD_MINUTES,
+): ComponentState {
+  return healthDatabaseState(monitor, thresholdMinutes);
+}
+
+/** Full database observation: state, both timestamps, freshness and the safe
+ *  error detail. Used so summary/UI labels come from one normalization. */
+export function databaseHealth(
+  monitor: SupabaseMonitor | undefined,
+  thresholdMinutes = CHECK_FRESHNESS_THRESHOLD_MINUTES,
+): DatabaseObservation | null {
+  return databaseObservation(monitor, thresholdMinutes);
+}
+
+/** Backend truth is the database heartbeat. Auth/Storage/Edge/Realtime have no
+ *  independent check in DFP Command, so they are never asserted healthy here. */
+export function backendState(
+  monitor: SupabaseMonitor | undefined,
+  supabaseRefConfigured: boolean,
+  thresholdMinutes = CHECK_FRESHNESS_THRESHOLD_MINUTES,
+): ComponentState {
+  if (!monitor) return supabaseRefConfigured ? 'UNKNOWN' : 'NOT MONITORED';
+  return databaseState(monitor, thresholdMinutes);
+}
+
+export interface IndependentCheck {
+  key: string;
+  label: string;
+  value: string;
+  hasIndependentCheck: boolean;
+}
+
+/** Sub-component truthfulness: which Supabase areas actually have a check. */
+export function supabaseAreaChecks(monitor: SupabaseMonitor | undefined): IndependentCheck[] {
+  const rows: { key: string; label: string; value: string | null | undefined }[] = [
+    { key: 'database', label: 'Database', value: monitor?.database_status },
+    { key: 'auth', label: 'Auth', value: monitor?.auth_status },
+    { key: 'storage', label: 'Storage', value: monitor?.storage_status },
+    { key: 'edge', label: 'Edge Functions', value: monitor?.edge_functions_status },
+    { key: 'realtime', label: 'Realtime', value: monitor?.realtime_status },
+  ];
+  return rows.map((r) => ({
+    key: r.key,
+    label: r.label,
+    value: r.value ?? '—',
+    // Only the database heartbeat is independently exercised by DFP Command.
+    hasIndependentCheck: r.key === 'database',
+  }));
 }
 
 export function websiteForEnvironment(
@@ -100,67 +243,118 @@ export function websiteForEnvironment(
 export function productionState(
   websites: MonitoredWebsite[],
   productionUrlConfigured: boolean,
+  thresholdMinutes = CHECK_FRESHNESS_THRESHOLD_MINUTES,
 ): ComponentState {
   const live = websiteForEnvironment(websites, 'live');
   if (!live) return productionUrlConfigured ? 'UNKNOWN' : 'NOT MONITORED';
-  const state = websiteState(live);
-  if (state === 'UP' && freshness(live.last_checked_at) === 'stale') return 'STALE';
-  return state;
+  return websiteState(live, thresholdMinutes);
 }
 
 export function stagingState(
   websites: MonitoredWebsite[],
   stagingUrlConfigured: boolean,
+  thresholdMinutes = CHECK_FRESHNESS_THRESHOLD_MINUTES,
 ): ComponentState {
   const staging = websiteForEnvironment(websites, 'staging');
   if (!staging) return stagingUrlConfigured ? 'UNKNOWN' : 'NOT MONITORED';
-  const state = websiteState(staging);
-  if (state === 'UP' && freshness(staging.last_checked_at) === 'stale') return 'STALE';
-  return state;
+  return websiteState(staging, thresholdMinutes);
 }
 
-export function backendState(
-  monitor: SupabaseMonitor | undefined,
-  supabaseRefConfigured: boolean,
+// ─── Single-row checks (edge functions / agents / webhooks) ────────────────
+
+/** Event timestamp that matches the current status, or the newest event. */
+export function edgeFunctionObservationAt(f: EdgeFunctionMonitor): string | null {
+  return checkObservation({
+    status: f.status,
+    lastSuccessAt: f.last_success_at,
+    lastFailureAt: f.last_failure_at,
+  }).at;
+}
+
+export function edgeFunctionState(
+  f: EdgeFunctionMonitor,
+  thresholdMinutes = CHECK_FRESHNESS_THRESHOLD_MINUTES,
 ): ComponentState {
-  if (!monitor) return supabaseRefConfigured ? 'UNKNOWN' : 'NOT MONITORED';
-  const statuses = [
-    monitor.database_status,
-    monitor.auth_status,
-    monitor.storage_status,
-    monitor.edge_functions_status,
-    monitor.realtime_status,
-  ];
-  if (statuses.some((s) => s === 'failed')) return 'DOWN';
-  if (statuses.some((s) => s === 'warning')) return 'DEGRADED';
-  if (statuses.every((s) => s === 'healthy')) {
-    return freshness(monitor.last_checked_at) === 'stale' ? 'STALE' : 'UP';
-  }
-  return 'UNKNOWN';
+  return checkRowState(
+    {
+      status: f.status,
+      lastSuccessAt: f.last_success_at,
+      lastFailureAt: f.last_failure_at,
+    },
+    thresholdMinutes,
+  );
 }
 
-export function edgeFunctionsState(functions: EdgeFunctionMonitor[]): ComponentState {
+export function agentObservationAt(a: AgentMonitor): string | null {
+  return checkObservation({
+    status: a.status,
+    lastSuccessAt: a.last_success_at,
+    lastFailureAt: a.last_failure_at,
+    attemptAt: a.last_run_at,
+  }).at;
+}
+
+export function agentState(
+  a: AgentMonitor,
+  thresholdMinutes = CHECK_FRESHNESS_THRESHOLD_MINUTES,
+): ComponentState {
+  return checkRowState(
+    {
+      status: a.status,
+      lastSuccessAt: a.last_success_at,
+      lastFailureAt: a.last_failure_at,
+      attemptAt: a.last_run_at,
+    },
+    thresholdMinutes,
+  );
+}
+
+export function webhookObservationAt(w: WebhookMonitor): string | null {
+  return checkObservation({
+    status: w.status,
+    lastSuccessAt: w.last_success_at,
+    lastFailureAt: w.last_failure_at,
+    attemptAt: w.last_received_at,
+  }).at;
+}
+
+export function webhookState(
+  w: WebhookMonitor,
+  thresholdMinutes = CHECK_FRESHNESS_THRESHOLD_MINUTES,
+): ComponentState {
+  return checkRowState(
+    {
+      status: w.status,
+      lastSuccessAt: w.last_success_at,
+      lastFailureAt: w.last_failure_at,
+      attemptAt: w.last_received_at,
+    },
+    thresholdMinutes,
+  );
+}
+
+export function edgeFunctionsState(
+  functions: EdgeFunctionMonitor[],
+  thresholdMinutes = CHECK_FRESHNESS_THRESHOLD_MINUTES,
+): ComponentState {
   if (functions.length === 0) return 'NOT MONITORED';
-  if (functions.some((f) => f.status === 'failed')) return 'DOWN';
-  if (functions.some((f) => f.status === 'warning')) return 'DEGRADED';
-  if (functions.every((f) => f.status === 'healthy')) return 'UP';
-  return 'UNKNOWN';
+  return aggregateStates(functions.map((f) => edgeFunctionState(f, thresholdMinutes)));
 }
 
-export function agentsState(agents: AgentMonitor[]): ComponentState {
+export function agentsState(
+  agents: AgentMonitor[],
+  thresholdMinutes = CHECK_FRESHNESS_THRESHOLD_MINUTES,
+): ComponentState {
   if (agents.length === 0) return 'NOT MONITORED';
-  if (agents.some((a) => a.status === 'failed')) return 'DOWN';
-  if (agents.some((a) => a.status === 'warning')) return 'DEGRADED';
-  if (agents.every((a) => a.status === 'healthy' || a.status === 'running')) return 'UP';
-  return 'UNKNOWN';
+  return aggregateStates(agents.map((a) => agentState(a, thresholdMinutes)));
 }
 
-export function webhooksState(webhooks: WebhookMonitor[]): ComponentState {
+export function webhooksState(
+  webhooks: WebhookMonitor[],
+  thresholdMinutes = CHECK_FRESHNESS_THRESHOLD_MINUTES,
+): ComponentState {
   if (webhooks.length === 0) return 'NOT MONITORED';
-  if (webhooks.some((w) => w.status === 'failed')) return 'DOWN';
-  if (webhooks.some((w) => w.status === 'warning')) return 'DEGRADED';
-  if (webhooks.every((w) => w.status === 'healthy')) return 'UP';
-  return 'UNKNOWN';
+  return aggregateStates(webhooks.map((w) => webhookState(w, thresholdMinutes)));
 }
 
 /** Runtime bridge telemetry is keyed to runtime nodes (HAL/TRON), not
@@ -201,10 +395,13 @@ export interface MonitoringInputs {
   incidents: MonitoringIncident[];
   alerts: MonitoringAlert[];
   config: MonitoringConfig;
-  anyLoadFailed: boolean;
+  /** Per-source query failures. A failed source can never be healthy. */
+  sourceErrors?: Partial<Record<string, string>>;
+  freshnessThresholdMinutes?: number;
 }
 
 export function deriveProjectHealth(input: MonitoringInputs): ProjectHealth {
+  const th = input.freshnessThresholdMinutes ?? CHECK_FRESHNESS_THRESHOLD_MINUTES;
   const hasMonitors =
     input.websites.length > 0 ||
     input.supabaseMonitors.length > 0 ||
@@ -214,54 +411,59 @@ export function deriveProjectHealth(input: MonitoringInputs): ProjectHealth {
 
   const anyConfig = anyMonitoringConfigured(input.config);
 
-  if (!anyConfig && !hasMonitors) return 'NOT CONFIGURED';
+  const failedSources = Object.entries(input.sourceErrors ?? {})
+    .filter(([, message]) => Boolean(message))
+    .map(([key]) => key);
+  const anySourceFailed = failedSources.length > 0;
 
-  // A source failed and there is no telemetry to evaluate → honest unknown.
-  if (input.anyLoadFailed && !hasMonitors) return 'UNKNOWN';
+  const live = websiteForEnvironment(input.websites, 'live');
+  const productionRequired = Boolean(live) || configured(input.config.productionUrl);
+  const databaseRequired =
+    input.supabaseMonitors.length > 0 || configured(input.config.supabaseRef);
+
+  const production: ComponentState = live
+    ? websiteState(live, th)
+    : productionRequired
+      ? 'UNKNOWN'
+      : 'NOT MONITORED';
+  const database: ComponentState =
+    input.supabaseMonitors.length > 0
+      ? databaseState(input.supabaseMonitors[0], th)
+      : databaseRequired
+        ? 'UNKNOWN'
+        : 'NOT MONITORED';
+
+  // Every other monitor that actually exists also has a say.
+  const others: ComponentState[] = [
+    ...input.websites.filter((w) => w.environment !== 'live').map((w) => websiteState(w, th)),
+    ...input.supabaseMonitors.slice(1).map((m) => databaseState(m, th)),
+    ...input.edgeFunctions.map((f) => edgeFunctionState(f, th)),
+    ...input.agents.map((a) => agentState(a, th)),
+    ...input.webhooks.map((w) => webhookState(w, th)),
+  ].filter((s) => s !== 'NOT MONITORED');
 
   const activeIncidents = input.incidents.filter((i) => isActiveStatus(i.status));
   const activeAlerts = input.alerts.filter((a) => isActiveStatus(a.status));
 
-  // Confirmed production outage → OFFLINE.
-  const live = websiteForEnvironment(input.websites, 'live');
-  if (live && (live.status === 'offline' || live.status === 'error')) return 'OFFLINE';
-
-  // Critical operational condition.
-  const criticalSeverity =
+  const criticalCondition =
     activeIncidents.some((i) => normalizeSeverity(i.severity) === 'CRITICAL') ||
     activeAlerts.some((a) => normalizeSeverity(a.severity) === 'CRITICAL');
-  const criticalBackend = input.supabaseMonitors.some((m) => m.database_status === 'failed');
-  if (criticalSeverity || criticalBackend) return 'CRITICAL';
-
-  // Degraded: warning/slow/failed components or high severity.
-  const degradedComponent =
-    input.websites.some((w) => w.status === 'slow') ||
-    input.edgeFunctions.some((f) => f.status === 'failed' || f.status === 'warning') ||
-    input.agents.some((a) => a.status === 'failed' || a.status === 'warning') ||
-    input.webhooks.some((w) => w.status === 'failed' || w.status === 'warning') ||
-    input.supabaseMonitors.some(
-      (m) =>
-        m.database_status === 'warning' ||
-        m.auth_status === 'warning' ||
-        m.storage_status === 'warning' ||
-        m.edge_functions_status === 'warning' ||
-        m.realtime_status === 'warning',
-    );
-  const highSeverity =
+  const highCondition =
     activeIncidents.some((i) => normalizeSeverity(i.severity) === 'HIGH') ||
     activeAlerts.some((a) => normalizeSeverity(a.severity) === 'HIGH');
-  if (degradedComponent || highSeverity) return 'DEGRADED';
 
-  // Healthy requires actual current healthy telemetry — never assumed.
-  const hasHealthyTelemetry =
-    input.websites.some((w) => w.status === 'online') ||
-    input.supabaseMonitors.some((m) => m.database_status === 'healthy') ||
-    input.edgeFunctions.some((f) => f.status === 'healthy') ||
-    input.agents.some((a) => a.status === 'healthy' || a.status === 'running') ||
-    input.webhooks.some((w) => w.status === 'healthy');
-  if (hasHealthyTelemetry) return 'HEALTHY';
-
-  return 'UNKNOWN';
+  return deriveHealth({
+    production,
+    database,
+    others,
+    productionRequired,
+    databaseRequired,
+    criticalCondition,
+    highCondition,
+    sourceFailed: anySourceFailed,
+    anyConfigured: anyConfig,
+    anyMonitors: hasMonitors,
+  });
 }
 
 // ─── Summary (for the Overview card) ───────────────────────────────────────
@@ -272,23 +474,82 @@ export interface MonitoringSummary {
   criticalAlerts: number;
   openIncidents: number;
   productionLabel: string;
+  databaseLabel: string;
+  lastWebsiteCheckAt: string | null;
+  /** Last ATTEMPT against the database, regardless of outcome. */
+  lastDatabaseCheckAt: string | null;
+  /** Last ATTEMPT that actually succeeded — never dates a failure. */
+  lastDatabaseHeartbeatAt: string | null;
+  databaseStatusLabel: string;
+  databaseEvidence: 'current' | 'last-known' | 'none';
+  databaseErrorMessage: string | null;
+  websiteLatencyMs: number | null;
+  databaseLatencyMs: number | null;
+  freshnessThresholdMinutes: number;
+}
+
+function databaseLabelFor(
+  observation: DatabaseObservation | null,
+  configuredRef: boolean,
+): string {
+  if (!observation) {
+    return configuredRef ? 'Configured — no heartbeat' : 'Not monitored';
+  }
+  switch (observation.state) {
+    case 'UP':
+      return 'Database heartbeat healthy';
+    case 'DEGRADED':
+      return 'Database degraded';
+    case 'DOWN':
+      return 'Database heartbeat failing';
+    case 'STALE':
+      return 'Database telemetry stale (last known)';
+    default:
+      return observation.status === 'check_error'
+        ? 'Database heartbeat unavailable (check error)'
+        : 'Database heartbeat unknown';
+  }
 }
 
 export function computeMonitoringSummary(input: MonitoringInputs): MonitoringSummary {
-  const health = deriveProjectHealth(input);
+  const th = input.freshnessThresholdMinutes ?? CHECK_FRESHNESS_THRESHOLD_MINUTES;
+  const health = deriveProjectHealth({ ...input, freshnessThresholdMinutes: th });
   const activeAlerts = input.alerts.filter((a) => isActiveStatus(a.status));
   const openIncidents = input.incidents.filter((i) => isActiveStatus(i.status));
   const live = websiteForEnvironment(input.websites, 'live');
+  const monitor = input.supabaseMonitors[0];
+  const supabaseRefConfigured = configured(input.config.supabaseRef);
+
+  const prodState: ComponentState = live
+    ? websiteState(live, th)
+    : configured(input.config.productionUrl)
+      ? 'UNKNOWN'
+      : 'NOT MONITORED';
 
   let productionLabel = 'Not monitored';
-  if (live) {
-    if (live.status === 'online') productionLabel = 'Production up';
-    else if (live.status === 'offline' || live.status === 'error') productionLabel = 'Production down';
-    else if (live.status === 'slow') productionLabel = 'Production degraded';
-    else productionLabel = 'Production unknown';
-  } else if (configured(input.config.productionUrl)) {
-    productionLabel = 'Configured — no check';
+  switch (prodState) {
+    case 'UP':
+      productionLabel = 'Production up';
+      break;
+    case 'DEGRADED':
+      productionLabel = 'Production degraded';
+      break;
+    case 'DOWN':
+      productionLabel = 'Production down';
+      break;
+    case 'STALE':
+      productionLabel = 'Production telemetry stale (last known)';
+      break;
+    case 'UNKNOWN':
+      productionLabel = 'Production unknown';
+      break;
+    default:
+      productionLabel = configured(input.config.productionUrl)
+        ? 'Configured — no check'
+        : 'Not monitored';
   }
+
+  const observation = databaseHealth(monitor, th);
 
   return {
     health,
@@ -296,6 +557,16 @@ export function computeMonitoringSummary(input: MonitoringInputs): MonitoringSum
     criticalAlerts: activeAlerts.filter((a) => normalizeSeverity(a.severity) === 'CRITICAL').length,
     openIncidents: openIncidents.length,
     productionLabel,
+    databaseLabel: databaseLabelFor(observation, supabaseRefConfigured),
+    lastWebsiteCheckAt: live?.last_checked_at ?? null,
+    lastDatabaseCheckAt: observation?.lastAttemptAt ?? null,
+    lastDatabaseHeartbeatAt: observation?.lastSuccessAt ?? null,
+    databaseStatusLabel: observation?.status ?? 'unknown',
+    databaseEvidence: observation?.evidence ?? 'none',
+    databaseErrorMessage: observation?.errorMessage ?? null,
+    websiteLatencyMs: live?.last_response_time_ms ?? null,
+    databaseLatencyMs: monitor?.database_latency_ms ?? null,
+    freshnessThresholdMinutes: th,
   };
 }
 
@@ -307,12 +578,14 @@ export interface RecentCheck {
   component: string;
   result: string;
   durationMs: number | null;
+  source: string;
 }
 
 export function buildRecentChecks(
   websites: MonitoredWebsite[],
   edgeFunctions: EdgeFunctionMonitor[],
   agents: AgentMonitor[],
+  supabaseMonitors: SupabaseMonitor[] = [],
   limit = 8,
 ): RecentCheck[] {
   const checks: RecentCheck[] = [];
@@ -323,12 +596,25 @@ export function buildRecentChecks(
       key: `web-${w.id}`,
       time: w.last_checked_at,
       component: `${w.website_name} (${w.environment})`,
-      result: w.status,
+      result: `${w.status}${w.last_status_code != null ? ` · ${w.last_status_code}` : ''}`,
       durationMs: w.last_response_time_ms,
+      source: 'Website check',
+    });
+  }
+  for (const m of supabaseMonitors) {
+    const at = databaseObservationAt(m);
+    if (!at) continue;
+    checks.push({
+      key: `db-${m.id}`,
+      time: at,
+      component: `${m.supabase_project_name} (database heartbeat)`,
+      result: m.database_status,
+      durationMs: m.database_latency_ms ?? null,
+      source: 'DB heartbeat',
     });
   }
   for (const f of edgeFunctions) {
-    const t = f.last_success_at ?? f.last_failure_at;
+    const t = edgeFunctionObservationAt(f);
     if (!t) continue;
     checks.push({
       key: `ef-${f.id}`,
@@ -336,16 +622,19 @@ export function buildRecentChecks(
       component: `${f.function_name} (edge fn)`,
       result: f.status,
       durationMs: f.last_response_time_ms,
+      source: 'Edge function check',
     });
   }
   for (const a of agents) {
-    if (!a.last_run_at) continue;
+    const t = agentObservationAt(a);
+    if (!t) continue;
     checks.push({
       key: `agent-${a.id}`,
-      time: a.last_run_at,
+      time: t,
       component: `${a.agent_name} (agent)`,
       result: a.status,
       durationMs: a.average_runtime_ms,
+      source: 'Agent run',
     });
   }
 

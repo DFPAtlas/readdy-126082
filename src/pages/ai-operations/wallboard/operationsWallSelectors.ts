@@ -125,6 +125,12 @@ export interface SiteModule {
   displayOrder: number;
   visibleOnWall: boolean;
   visibleInAutonomous: boolean;
+  /**
+   * Whether this module counts toward the command-wide SYSTEM STATE verdict.
+   * false = the site is still displayed on the wall, but its health is ignored
+   * by the badge (knowingly out-of-scope / unmonitored site).
+   */
+  affectsSystemStatus: boolean;
   state: WebsiteState;
   stateLabel: string;
   stateTone: Tone;
@@ -262,8 +268,10 @@ function resolveWebsiteHealth(
  * (never declares offline) a LIVE website when its database is CONFIRMED
  * offline, degraded or in check-error by a fresh reading. A stale heartbeat is
  * a monitoring gap (no fresh evidence), so it never degrades the site — exactly
- * like an unknown/not-configured database. A database problem is never confused
- * with a website outage, and a monitoring failure is never presented as downtime.
+ * like an unknown database, and exactly like a monitor with NO CREDENTIAL
+ * (`not_configured`), which never reached the database in the first place. A
+ * database problem is never confused with a website outage, and a monitoring
+ * failure is never presented as downtime.
  */
 function combineSiteHealth(
   websiteState: WebsiteState,
@@ -325,20 +333,42 @@ function callbackSucceeded(c: N8nCallbackRow): boolean {
 }
 
 /**
- * n8n reachability is a SHARED runtime signal (one N8N_URL for DFP Command),
- * surfaced per-site so the QuickGuard widget can show "service reachable" —
- * which never proves that site's workflows are succeeding. Workflow health is
- * resolved separately from the per-site workflow registry + callbacks.
+ * n8n reachability is a SHARED runtime signal, surfaced per-site so a site
+ * widget can show "service reachable" — which never proves that site's
+ * workflows are succeeding. Workflow health is resolved separately from the
+ * per-site workflow registry + callbacks.
+ *
+ * SOURCE PRIORITY (authoritative first):
+ *   1. HAL's own bridge heartbeat `local_services.n8n` — the container health
+ *      check performed on the host that actually runs n8n (GET /healthz, a
+ *      short round trip). This is the closest evidence to the container itself.
+ *   2. The cloud `n8n-runtime-connector` round trip, used ONLY when the bridge
+ *      has no definitive reading. A cloud connector that cannot reach N8N_URL
+ *      says nothing about a container that is verifiably healthy on HAL, so it
+ *      must never override a live bridge reading with UNKNOWN.
+ * A definitive bridge verdict (online / degraded / offline) always wins; the
+ * connector is only a fallback for `not_monitored` / `not_configured` / unknown.
  */
 function resolveN8nHealth(siteKey: string | null): SiteN8nHealth {
+  const bridge = n8nServiceDetail('n8n');
   const instance = getN8nInstances()[0] ?? null;
-  const status: N8nHealthStatus = !instance
-    ? 'unknown'
-    : instance.state === 'healthy' ? 'online'
-      : instance.state === 'degraded' ? 'degraded'
-        : instance.state === 'offline' ? 'offline'
-          : instance.state === 'not_configured' ? 'not_configured'
-            : 'unknown';
+
+  let status: N8nHealthStatus;
+  if (bridge.status === 'online') status = 'online';
+  else if (bridge.status === 'degraded') status = 'degraded';
+  else if (bridge.status === 'offline') status = 'offline';
+  else if (bridge.status === 'not_configured') status = 'not_configured';
+  else {
+    // No definitive bridge reading — fall back to the cloud connector state.
+    status = !instance
+      ? 'unknown'
+      : instance.state === 'healthy' ? 'online'
+        : instance.state === 'degraded' ? 'degraded'
+          : instance.state === 'offline' ? 'offline'
+            : instance.state === 'not_configured' ? 'not_configured'
+              : 'unknown';
+  }
+
   const meta = N8N_HEALTH_META[status];
 
   const data = getN8nData();
@@ -382,7 +412,11 @@ function resolveN8nHealth(siteKey: string | null): SiteN8nHealth {
       .map((w) => w.last_verified_at)
       .filter((t): t is string => Boolean(t))
       .sort((a, b) => b.localeCompare(a))[0];
-    lastSuccessAt = verified ?? null;
+    // Fall back to the n8n container check time itself: a reachable container
+    // IS a fresh n8n signal for the site, even when that site has no callback
+    // history. Never used when the container is unreachable or unmonitored.
+    const reachableCheck = status === 'online' || status === 'degraded' ? bridge.lastCheck : null;
+    lastSuccessAt = verified ?? reachableCheck ?? null;
   }
 
   return {
@@ -454,6 +488,7 @@ export function getSiteModules(): SiteModule[] {
       displayOrder: widget.display_order,
       visibleOnWall: widget.visible_on_wall,
       visibleInAutonomous: widget.visible_in_autonomous,
+      affectsSystemStatus: widget.affects_system_status !== false,
       state: combined.state,
       stateLabel: WEBSITE_STATE_LABEL[combined.state],
       stateTone: WEBSITE_STATE_TONE[combined.state],
@@ -719,13 +754,16 @@ export function getGlobalSystemState(): GlobalSystemState {
 
   // 5. Website estate contribution — offline/degraded failures plus stale and
   //    unknown (unverifiable) results all prevent an unsupported NOMINAL claim.
+  //    Modules whose widget has been switched OFF for system status are still
+  //    displayed on the wall but are deliberately excluded from this tier.
   const modules = getSiteModules();
   const websiteDegraded = modules.filter(
     (x) =>
-      x.state === 'degraded' ||
-      x.state === 'offline' ||
-      x.state === 'stale' ||
-      x.state === 'unknown',
+      x.affectsSystemStatus &&
+      (x.state === 'degraded' ||
+        x.state === 'offline' ||
+        x.state === 'stale' ||
+        x.state === 'unknown'),
   ).length;
   if (websiteDegraded > 0) {
     return { state: 'degraded', label: 'DEGRADED', tone: 'amber' };

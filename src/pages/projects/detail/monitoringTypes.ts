@@ -25,14 +25,11 @@ export type {
 };
 
 // ─── Overall project health (display only — never persisted) ───────────────
+// Single-sourced from the pure derivation module so the UI, the summary and the
+// executable regression checks always share one normalization.
 
-export type ProjectHealth =
-  | 'HEALTHY'
-  | 'DEGRADED'
-  | 'CRITICAL'
-  | 'OFFLINE'
-  | 'UNKNOWN'
-  | 'NOT CONFIGURED';
+export type { ProjectHealth, ComponentState } from './monitoringHealth';
+import type { ProjectHealth, ComponentState } from './monitoringHealth';
 
 export const PROJECT_HEALTH_LABELS: Record<ProjectHealth, string> = {
   HEALTHY: 'Healthy',
@@ -53,14 +50,6 @@ export const PROJECT_HEALTH_STYLES: Record<ProjectHealth, string> = {
 };
 
 // ─── Component state (per monitored component) ─────────────────────────────
-
-export type ComponentState =
-  | 'UP'
-  | 'DEGRADED'
-  | 'DOWN'
-  | 'STALE'
-  | 'UNKNOWN'
-  | 'NOT MONITORED';
 
 export const COMPONENT_STATE_STYLES: Record<ComponentState, string> = {
   UP: 'bg-emerald-500/10 text-emerald-400',

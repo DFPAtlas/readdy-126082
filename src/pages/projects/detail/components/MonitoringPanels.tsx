@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { formatRelative } from '../utils';
 import type { ComponentState, NormalizedSeverity, MonitorSource } from '../monitoringTypes';
 import { COMPONENT_STATE_STYLES, SEVERITY_STYLES } from '../monitoringTypes';
-import { freshness, STALE_THRESHOLD_HOURS } from '../monitoringUtils';
+import { freshness, freshnessLabel, CHECK_FRESHNESS_THRESHOLD_MINUTES, timestampIssue } from '../monitoringUtils';
 
 // ─── Badges ────────────────────────────────────────────────────────────────
 
@@ -25,10 +25,24 @@ export function SeverityBadge({ severity }: { severity: NormalizedSeverity }) {
   );
 }
 
-export function FreshnessBadge({ lastCheckedAt }: { lastCheckedAt: string | null | undefined }) {
-  const f = freshness(lastCheckedAt);
+export function FreshnessBadge({
+  lastCheckedAt,
+  thresholdMinutes = CHECK_FRESHNESS_THRESHOLD_MINUTES,
+}: {
+  lastCheckedAt: string | null | undefined;
+  thresholdMinutes?: number;
+}) {
+  const f = freshness(lastCheckedAt, thresholdMinutes);
   if (f === 'none') {
-    return <span className="text-[10px] text-foreground-500 whitespace-nowrap">never checked</span>;
+    const issue = timestampIssue(lastCheckedAt);
+    return (
+      <span
+        className="inline-block text-[10px] font-label px-2 py-0.5 rounded-full bg-foreground-500/10 text-foreground-400 whitespace-nowrap"
+        title={issue ?? undefined}
+      >
+        NO VALID TIMESTAMP
+      </span>
+    );
   }
   if (f === 'stale') {
     return (
@@ -39,7 +53,7 @@ export function FreshnessBadge({ lastCheckedAt }: { lastCheckedAt: string | null
   }
   return (
     <span className="text-[10px] text-foreground-500 whitespace-nowrap">
-      {lastCheckedAt ? formatRelative(lastCheckedAt) : '—'}
+      {lastCheckedAt ? formatRelative(lastCheckedAt) ?? freshnessLabel(lastCheckedAt, thresholdMinutes) : '—'}
     </span>
   );
 }
@@ -125,11 +139,15 @@ export function ExternalLink({ href, label }: { href: string; label: string }) {
 
 // ─── Staleness legend note ──────────────────────────────────────────────────
 
-export function StalenessNote() {
+export function StalenessNote({
+  thresholdMinutes = CHECK_FRESHNESS_THRESHOLD_MINUTES,
+}: {
+  thresholdMinutes?: number;
+}) {
   return (
     <p className="text-[10px] text-foreground-600">
-      STALE marks last-check age &gt; {STALE_THRESHOLD_HOURS}h. Configured ≠ healthy — no state is assumed from
-      configuration alone.
+      Checks run every 5 minutes. A result older than {thresholdMinutes} minutes is STALE; a missing or invalid
+      timestamp is UNKNOWN. Configured ≠ healthy — no state is assumed from configuration alone.
     </p>
   );
 }

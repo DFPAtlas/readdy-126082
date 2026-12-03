@@ -65,17 +65,6 @@ const SITE_IDENTITY_ICON: Record<string, string> = {
   synqoro: 'ri-brain-line',
 };
 
-// QuickGuard's n8n indicator is driven by its autonomous-manager workflow's
-// reporting status (ai_site_manager_reports), NOT the shared n8n service
-// reachability. Fresh (≤ 10 min) → green REPORTING; older → amber STALE;
-// no report → AWAITING REPORT; query failure → UNAVAILABLE.
-const QG_N8N_STATUS: Record<string, { label: string; tone: Tone }> = {
-  fresh: { label: 'REPORTING', tone: 'green' },
-  stale: { label: 'STALE', tone: 'amber' },
-  awaiting: { label: 'AWAITING REPORT', tone: 'muted' },
-  unavailable: { label: 'UNAVAILABLE', tone: 'red' },
-};
-
 /** Human-readable age ("2s", "3m", "1h", "2d") for a heartbeat timestamp. */
 function ageLabel(iso: string | null | undefined): string | null {
   if (!iso) return null;
@@ -141,21 +130,17 @@ function ServicePanel({
   const color = toneHex(tone);
   const secondaryColor = secondaryTone ? toneHex(secondaryTone) : '#64748b';
   return (
-    <div className="flex flex-col min-w-0 leading-none px-1.5 py-1" style={{ background: 'rgba(7,13,26,0.55)', border: `1px solid ${accent}14` }}>
-      <div className="flex items-center gap-1">
-        <span className="w-4 h-4 flex items-center justify-center shrink-0">
-          <i className={`${icon} text-[12px]`} style={{ color }} />
-        </span>
-        <span className="text-[6.5px] font-label tracking-[0.12em] text-slate-500 whitespace-nowrap">{label}</span>
-      </div>
-      <div className="flex items-center gap-1 mt-1">
+    <div className="flex flex-col min-w-0 leading-none px-1 py-[3px]" style={{ background: 'rgba(7,13,26,0.55)', border: `1px solid ${accent}14` }}>
+      <div className="flex items-center gap-1 min-w-0">
         <HeartbeatDot signal={signal} tone={tone} />
-        <span className="text-[9px] font-semibold tracking-[0.04em] truncate" style={{ color }}>{status}</span>
+        <i className={`${icon} text-[9px] shrink-0`} style={{ color }} />
+        <span className="text-[6px] font-label tracking-[0.1em] text-slate-500 truncate">{label}</span>
       </div>
-      <div className="flex items-center gap-1 mt-0.5">
-        <span className="font-mono text-[8px] text-slate-300 tabular-nums whitespace-nowrap">{primary ?? '—'}</span>
+      <div className="flex items-baseline gap-1 mt-[3px] min-w-0">
+        <span className="text-[8.5px] font-semibold tracking-[0.03em] truncate" style={{ color }}>{status}</span>
+        <span className="font-mono text-[7.5px] text-slate-300 tabular-nums whitespace-nowrap shrink-0">{primary ?? '—'}</span>
         {secondary != null && (
-          <span className="font-mono text-[7px] tabular-nums whitespace-nowrap" style={{ color: secondaryColor }}>· {secondary}</span>
+          <span className="font-mono text-[6.5px] tabular-nums truncate min-w-0" style={{ color: secondaryColor }}>· {secondary}</span>
         )}
       </div>
     </div>
@@ -175,14 +160,14 @@ function MetricCell({
 }) {
   const color = count == null ? '#64748b' : toneHex(tone);
   return (
-    <div className="flex flex-col items-center gap-0.5 min-w-0 leading-none">
-      <span className="w-4 h-4 flex items-center justify-center">
-        <i className={`${icon} text-[12px]`} style={{ color }} />
+    <div className="flex flex-col items-center gap-[1px] min-w-0 leading-none">
+      <span className="w-3.5 h-3.5 flex items-center justify-center">
+        <i className={`${icon} text-[10px]`} style={{ color }} />
       </span>
-      <span className="font-mono text-[14px] font-semibold tabular-nums" style={{ color }}>
+      <span className="font-mono text-[13px] font-semibold tabular-nums" style={{ color }}>
         {count == null ? '—' : count}
       </span>
-      <span className="text-[6.5px] font-label tracking-[0.1em] text-slate-500 whitespace-nowrap">{label}</span>
+      <span className="text-[6px] font-label tracking-[0.1em] text-slate-500 whitespace-nowrap">{label}</span>
     </div>
   );
 }
@@ -227,7 +212,7 @@ function assessSite(site: SiteModuleData): SiteAssessment {
         issues.push({ tone: 'muted', text: 'Database status unknown' });
         break;
       case 'not_configured':
-        issues.push({ tone: 'muted', text: 'Database not configured' });
+        issues.push({ tone: 'muted', text: 'Database not monitored' });
         break;
       default:
         break;
@@ -262,7 +247,12 @@ function assessSite(site: SiteModuleData): SiteAssessment {
 
   if (red) return { tone: 'red', label: 'CRITICAL', footer: red.text };
   if (amber) return { tone: 'amber', label: 'DEGRADED', footer: amber.text };
-  if (muted) return { tone: 'muted', label: 'INCOMPLETE', footer: 'Monitoring incomplete' };
+  if (muted) {
+    // Monitoring gaps are not faults: a website that IS proven online keeps its
+    // ONLINE state, and the gap is named in the footer instead of being hidden.
+    if (site.state === 'online') return { tone: 'green', label: 'ONLINE', footer: muted.text };
+    return { tone: 'muted', label: 'INCOMPLETE', footer: 'Monitoring incomplete' };
+  }
   return { tone: 'green', label: 'HEALTHY', footer: 'All systems healthy' };
 }
 
@@ -286,7 +276,7 @@ function LiveSiteModule({ site, accent }: { site: SiteModuleData; accent: { colo
         : dbStatus === 'offline' ? 'OFFLINE'
           : dbStatus === 'stale' ? 'STALE'
             : dbStatus === 'check_error' ? 'CHECK ERROR'
-              : dbStatus === 'not_configured' ? 'NOT CONFIGURED'
+              : dbStatus === 'not_configured' ? 'NOT MONITORED'
                 : dbStatus === 'testing' ? 'TESTING'
                   : 'UNKNOWN';
   const dbTone: Tone =
@@ -296,24 +286,36 @@ function LiveSiteModule({ site, accent }: { site: SiteModuleData; accent: { colo
           : 'muted';
   const dbAge = ageLabel(db?.lastHeartbeatAt);
 
-  // n8n
+  // n8n — service reachability is the PRIMARY status on EVERY card, including
+  // QuickGuard. The panel never substitutes a different signal, so a stale
+  // manager report can no longer read like a downed automation engine.
   const n8n = site.n8n;
   const n8nAge = ageLabel(n8n.lastSuccessAt);
   const n8nErr = n8n.workflowErrors != null && n8n.workflowErrors > 0 ? `${n8n.workflowErrors} err` : null;
 
-  // QuickGuard's n8n indicator reflects its autonomous-manager workflow's
-  // reporting status (ai_site_manager_reports), kept separate from the shared
-  // n8n service reachability (which remains visible in the Core Systems rail).
+  const n8nLabel = 'N8N';
+  const n8nStatus = n8n.label;
+  const n8nTone: Tone = n8n.tone;
+  const n8nSignal = n8n.lastSuccessAt;
+  const n8nPrimary = n8nAge ? `${n8nAge} ago` : '—';
+
+  // QuickGuard's autonomous-manager report freshness is a SEPARATE signal, kept
+  // as a quiet secondary note beside the real n8n state. The dedicated report
+  // panel beneath the card carries the full detail.
   const isQuickGuard = site.key === 'quickguard';
   const qgReport = isQuickGuard ? getQuickGuardManagerReport() : null;
-
-  const n8nLabel = qgReport ? 'REPORT' : 'N8N';
-  const qgMeta = qgReport ? QG_N8N_STATUS[qgReport.reportingStatus] ?? QG_N8N_STATUS.unavailable : null;
-  const n8nStatus = qgMeta ? qgMeta.label : n8n.label;
-  const n8nTone: Tone = qgMeta ? qgMeta.tone : n8n.tone;
-  const n8nSignal = qgReport ? qgReport.observedAt : n8n.lastSuccessAt;
-  const n8nPrimary = qgReport ? (qgReport.ageLabel ? `${qgReport.ageLabel} ago` : '—') : (n8nAge ? `${n8nAge} ago` : '—');
-  const n8nSecondary = qgReport ? null : n8nErr;
+  const qgReportFresh = qgReport?.reportingStatus === 'fresh';
+  const qgNote = qgReport
+    ? qgReport.reportingStatus === 'awaiting'
+      ? 'no rpt'
+      : qgReport.reportingStatus === 'unavailable'
+        ? 'rpt ?'
+        : qgReport.ageLabel
+          ? `rpt ${qgReport.ageLabel}`
+          : qgReportFresh ? 'rpt fresh' : 'rpt old'
+    : null;
+  const n8nSecondary = qgNote ?? n8nErr;
+  const n8nSecondaryTone: Tone = qgNote ? (qgReportFresh ? 'muted' : 'amber') : 'amber';
 
   // Counts
   const users = site.users;
@@ -325,15 +327,15 @@ function LiveSiteModule({ site, accent }: { site: SiteModuleData; accent: { colo
 
   return (
     <div
-      className="ow-panel ow-site-module relative flex flex-col px-2 py-1.5 min-w-0"
+      className="ow-panel ow-site-module relative flex flex-col px-2 py-1 min-w-0"
       style={{ borderColor: accent.borderColor, boxShadow: dim ? 'none' : accent.boxShadow, opacity: dim ? 0.55 : 1 }}
     >
       <span className="absolute left-0 top-1.5 bottom-1.5 w-[2px]" style={{ background: accent.color }} />
 
       {/* 1. Header */}
       <div className="flex items-center gap-1.5 min-w-0 leading-none">
-        <span className="w-6 h-6 flex items-center justify-center shrink-0 border rounded-sm" style={{ borderColor: accent.color, background: `${accent.color}16` }}>
-          <i className={`${identityIcon} text-[14px]`} style={{ color: accent.color }} />
+        <span className="w-5 h-5 flex items-center justify-center shrink-0 border rounded-sm" style={{ borderColor: accent.color, background: `${accent.color}16` }}>
+          <i className={`${identityIcon} text-[12px]`} style={{ color: accent.color }} />
         </span>
         <div className="min-w-0 leading-none">
           <div className="text-[12px] font-semibold tracking-[0.04em] truncate" style={{ color: accent.color }}>
@@ -350,7 +352,7 @@ function LiveSiteModule({ site, accent }: { site: SiteModuleData; accent: { colo
       </div>
 
       {/* 2. Three service panels */}
-      <div className="grid grid-cols-3 gap-1.5 mt-1.5">
+      <div className="grid grid-cols-3 gap-1 mt-1">
         <ServicePanel
           icon="ri-global-line"
           label="WEBSITE"
@@ -378,13 +380,13 @@ function LiveSiteModule({ site, accent }: { site: SiteModuleData; accent: { colo
           signal={n8nSignal}
           primary={n8nPrimary}
           secondary={n8nSecondary}
-          secondaryTone="amber"
+          secondaryTone={n8nSecondaryTone}
           accent={accent.color}
         />
       </div>
 
       {/* 3. Three metric cells */}
-      <div className="grid grid-cols-3 gap-1.5 mt-1.5 pt-1.5 border-t" style={{ borderColor: `${accent.color}1A` }}>
+      <div className="grid grid-cols-3 gap-1 mt-1 pt-1 border-t" style={{ borderColor: `${accent.color}1A` }}>
         <MetricCell icon="ri-group-line" count={users} label="USERS ONLINE" tone={usersTone} />
         <MetricCell icon="ri-robot-2-line" count={agents} label="REGISTERED AGENTS" tone={agentsTone} />
         <MetricCell icon="ri-alert-line" count={alerts} label="ACTIVE ALERTS" tone={alertsTone} />
@@ -392,14 +394,15 @@ function LiveSiteModule({ site, accent }: { site: SiteModuleData; accent: { colo
 
       {/* 4. Footer */}
       <div
-        className="mt-1.5 pt-1 border-t truncate text-[7px] font-label tracking-[0.04em] leading-none"
+        className="mt-1 pt-1 border-t truncate text-[6.5px] font-label tracking-[0.04em] leading-none"
         style={{ borderColor: `${accent.color}1A`, color: overall.tone === 'green' ? '#4ade80' : overallColor }}
       >
         {overall.footer}
+        {site.affectsSystemStatus ? '' : ' · EXCLUDED FROM SYSTEM STATE'}
       </div>
 
       {/* 5. Live autonomous-manager report (QuickGuard only) */}
-      {site.key === 'quickguard' && <QuickGuardManagerReport />}
+      {site.key === 'quickguard' && <QuickGuardManagerReport compact />}
     </div>
   );
 }
@@ -458,6 +461,7 @@ function HubModule({ site, accent, health }: { site: SiteModuleData; accent: { c
       <div className="flex items-center justify-center gap-4 mt-1 text-[7.5px] font-label tracking-[0.1em] text-slate-500">
         <span className="font-mono">RT {site.responseTimeMs != null ? `${site.responseTimeMs}ms` : '—'}</span>
         <span className="font-mono">SSL {sslLabel(site.sslStatus) ?? '—'}</span>
+        {site.affectsSystemStatus ? null : <span className="text-slate-400 whitespace-nowrap">EXCLUDED FROM SYSTEM STATE</span>}
       </div>
 
       <div className="flex items-center justify-center gap-5 mt-2 pt-2 w-full border-t border-cyan-400/10">

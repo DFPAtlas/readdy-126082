@@ -32,6 +32,7 @@ export default function WidgetFormModal({ open, onClose, widget, availableSites,
   const [brandColor, setBrandColor] = useState<WallWidgetBrandColor>('cyan');
   const [visibleOnWall, setVisibleOnWall] = useState(true);
   const [visibleInAutonomous, setVisibleInAutonomous] = useState(true);
+  const [affectsSystemStatus, setAffectsSystemStatus] = useState(true);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -47,6 +48,7 @@ export default function WidgetFormModal({ open, onClose, widget, availableSites,
       setBrandColor(widget.brand_color as WallWidgetBrandColor);
       setVisibleOnWall(widget.visible_on_wall);
       setVisibleInAutonomous(widget.visible_in_autonomous);
+      setAffectsSystemStatus(widget.affects_system_status !== false);
     } else {
       setSiteId('');
       setDisplayName('');
@@ -55,6 +57,7 @@ export default function WidgetFormModal({ open, onClose, widget, availableSites,
       setBrandColor('cyan');
       setVisibleOnWall(true);
       setVisibleInAutonomous(true);
+      setAffectsSystemStatus(true);
     }
   }, [open, widget]);
 
@@ -94,6 +97,7 @@ export default function WidgetFormModal({ open, onClose, widget, availableSites,
       brand_color: brandColor,
       visible_on_wall: visibleOnWall,
       visible_in_autonomous: visibleInAutonomous,
+      affects_system_status: affectsSystemStatus,
     });
     if (saveError) {
       setError(saveError);
@@ -173,6 +177,23 @@ export default function WidgetFormModal({ open, onClose, widget, availableSites,
           <label className="flex items-center gap-2 text-sm text-foreground-300 cursor-pointer">
             <input type="checkbox" checked={visibleInAutonomous} onChange={(e) => setVisibleInAutonomous(e.target.checked)} className="accent-accent-500 w-4 h-4 cursor-pointer" />
             Show in Autonomous Operations
+          </label>
+        </div>
+
+        <div className="bg-background-50 border border-background-200/60 rounded-lg px-3 py-3">
+          <label className="flex items-start gap-2 text-sm text-foreground-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={affectsSystemStatus}
+              onChange={(e) => setAffectsSystemStatus(e.target.checked)}
+              className="accent-accent-500 w-4 h-4 mt-0.5 cursor-pointer"
+            />
+            <span>
+              Counts towards SYSTEM STATE
+              <span className="block text-[11px] font-label text-foreground-600 mt-0.5">
+                Switch this off to keep the widget on the wall while excluding its health from the command-wide SYSTEM STATE badge.
+              </span>
+            </span>
           </label>
         </div>
 

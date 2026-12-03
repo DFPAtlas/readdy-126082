@@ -12,7 +12,7 @@ import {
   priorityColors,
   noteCategoryIcons,
 } from '../types';
-import { formatDate, formatRelative } from '../utils';
+import { formatDate, formatRelative, domainUrl } from '../utils';
 import type { ProjectIntegration } from '../infrastructureTypes';
 import { INTEGRATION_STATE_LABELS } from '../infrastructureTypes';
 import { configured, integrationState } from '../infrastructureUtils';
@@ -177,9 +177,9 @@ export default function OverviewSection({
             )}
           </HealthCard>
           <HealthCard label="Live Domain">
-            {project.domain_live ? (
+            {domainUrl(project.domain_live) ? (
               <a
-                href={`https://${project.domain_live}`}
+                href={domainUrl(project.domain_live)!}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-sm text-accent-400 hover:text-accent-300 font-mono truncate transition-colors cursor-pointer"

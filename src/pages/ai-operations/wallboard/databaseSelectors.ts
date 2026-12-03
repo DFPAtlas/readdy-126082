@@ -83,17 +83,30 @@ function normalizeServiceStatus(status: string | null | undefined): DatabaseStat
 const DB_HEARTBEAT_STALE_MS = 15 * 60_000; // 15 minutes
 
 /**
+ * Monitor error codes that describe a MISSING MONITORING CREDENTIAL rather than
+ * a database fault. The heartbeat function short-circuits before opening a
+ * connection when its per-site secret (e.g. `<SITE_KEY>_DB_URL`) is absent, so
+ * the reading proves nothing about the database itself. This is a monitoring
+ * gap — the same class as an unmonitored site — never evidence of downtime.
+ */
+const MONITOR_CONFIG_MISSING = 'CONFIG_MISSING';
+
+/**
  * Normalise the DATABASE heartbeat onto the wallboard states, honouring
  * freshness. A reading older than the freshness threshold is STALE — an old
  * success must never read healthy, and an old failure must never be trusted as
  * confirmed offline. `check_error` (monitor failure) is kept distinct from
- * `offline` (confirmed database unreachable).
+ * `offline` (confirmed database unreachable). A monitor that has NO credential
+ * is `not_configured`: it never probed the database, so it can neither confirm
+ * a fault nor claim health.
  */
 function normalizeDatabaseHeartbeat(
   rawStatus: string | null | undefined,
   lastCheckedAt: string | null | undefined,
+  errorCode?: string | null,
 ): DatabaseState {
   if (!lastCheckedAt) return 'unknown';
+  if ((errorCode ?? '').trim().toUpperCase() === MONITOR_CONFIG_MISSING) return 'not_configured';
   const age = Date.now() - new Date(lastCheckedAt).getTime();
   if (Number.isNaN(age) || age > DB_HEARTBEAT_STALE_MS) return 'stale';
   return normalizeServiceStatus(rawStatus);
@@ -110,7 +123,11 @@ export interface CoreService {
 /** Extract the five core service states for a single monitor. */
 function coreServices(m: SupabaseMonitorRow): CoreService[] {
   return [
-    { key: 'database', label: 'Database', status: normalizeDatabaseHeartbeat(m.database_status, m.last_checked_at) },
+    {
+      key: 'database',
+      label: 'Database',
+      status: normalizeDatabaseHeartbeat(m.database_status, m.last_checked_at, m.database_error_code),
+    },
     { key: 'auth', label: 'Auth', status: normalizeServiceStatus(m.auth_status) },
     { key: 'realtime', label: 'Realtime', status: normalizeServiceStatus(m.realtime_status) },
     { key: 'storage', label: 'Storage', status: normalizeServiceStatus(m.storage_status) },
@@ -197,7 +214,7 @@ export function getDatabaseCards(): DatabaseCard[] {
       anonKeyConfigured: m.anon_key_configured,
       serviceRoleConfigured: m.service_role_configured,
       lastChecked: m.last_checked_at,
-      databaseStatus: normalizeDatabaseHeartbeat(m.database_status, m.last_checked_at),
+      databaseStatus: normalizeDatabaseHeartbeat(m.database_status, m.last_checked_at, m.database_error_code),
       databaseLatencyMs: m.database_latency_ms,
       databaseLastCheckedAt: m.last_checked_at,
       databaseLastHeartbeatAt: m.database_last_heartbeat_at,
@@ -240,7 +257,7 @@ export function getDatabaseHealthBySiteKey(): Map<string, SiteDatabaseHealth> {
   for (const m of data.monitors) {
     if (!m.site_key) continue;
     map.set(m.site_key, {
-      status: normalizeDatabaseHeartbeat(m.database_status, m.last_checked_at),
+      status: normalizeDatabaseHeartbeat(m.database_status, m.last_checked_at, m.database_error_code),
       latencyMs: m.database_latency_ms,
       lastCheckedAt: m.last_checked_at,
       lastHeartbeatAt: m.database_last_heartbeat_at,
@@ -277,7 +294,9 @@ export function getCoreServicesSummary(): CoreServicesSummary {
     if (states.length === 0) return 'unknown';
     if (states.includes('offline')) return 'offline';
     if (states.includes('degraded')) return 'degraded';
-    if (states.includes('unknown')) return 'unknown';
+    // A backend whose monitor has no credential is NOT VERIFIED — the group
+    // roll-up must not claim healthy on the strength of the other backends.
+    if (states.includes('unknown') || states.includes('not_configured')) return 'unknown';
     return 'healthy';
   };
 
@@ -370,6 +389,10 @@ export function getDatabaseSummary(): DatabaseSummary {
     label = 'DATABASE DEGRADED';
     detail = `${counts.degraded} backend${counts.degraded > 1 ? 's' : ''} with a degraded service.`;
     tone = 'amber';
+  } else if (counts.unknown > 0) {
+    label = 'DATABASE STATUS PARTIAL';
+    detail = `${counts.unknown} backend${counts.unknown > 1 ? 's' : ''} not verifiable.`;
+    tone = 'secondary';
   } else {
     label = 'DATABASES HEALTHY';
     detail = 'All monitored backends report healthy core services.';

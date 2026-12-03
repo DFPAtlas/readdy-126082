@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Project, statusColors, priorityColors } from '../types';
+import { domainUrl } from '../utils';
 
 interface ProjectHeaderProps {
   project: Project;
@@ -130,7 +131,7 @@ export default function ProjectHeader({ project, onEdit, onArchive, onDelete, bu
               )}
               {project.domain_live && (
                 <a
-                  href={`https://${project.domain_live}`}
+                  href={domainUrl(project.domain_live) ?? undefined}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-center gap-1.5 text-foreground-400 hover:text-accent-400 transition-colors whitespace-nowrap cursor-pointer"
@@ -217,7 +218,7 @@ export default function ProjectHeader({ project, onEdit, onArchive, onDelete, bu
 
           {project.domain_live && (
             <a
-              href={`https://${project.domain_live}`}
+              href={domainUrl(project.domain_live) ?? undefined}
               target="_blank"
               rel="noopener noreferrer"
               className="flex items-center gap-1.5 text-xs font-label text-foreground-400 hover:text-accent-400 bg-background-50 border border-background-200/60 hover:border-accent-500/30 rounded-full px-3 py-1.5 transition-colors whitespace-nowrap cursor-pointer"
@@ -229,7 +230,7 @@ export default function ProjectHeader({ project, onEdit, onArchive, onDelete, bu
 
           {project.domain_staging && (
             <a
-              href={`https://${project.domain_staging}`}
+              href={domainUrl(project.domain_staging) ?? undefined}
               target="_blank"
               rel="noopener noreferrer"
               className="flex items-center gap-1.5 text-xs font-label text-foreground-400 hover:text-accent-400 bg-background-50 border border-background-200/60 hover:border-accent-500/30 rounded-full px-3 py-1.5 transition-colors whitespace-nowrap cursor-pointer"

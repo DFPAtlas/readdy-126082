@@ -11,6 +11,9 @@ import {
  * host/mode, reporting freshness (observed_at ≤ 10 min), workflow execution
  * status and business health as SEPARATE signals, capped metrics, reasons, and
  * the intended overseer. No controls — this is supervision display only.
+ *
+ * `compact` collapses the block to a single reporting line so the signal stays
+ * visible inside a tightly sized site cell instead of being clipped away.
  */
 function StatusChip({ color, label }: { color: string; label: string }) {
   return (
@@ -34,12 +37,32 @@ function MetricCell({ label, value, truncated, color }: { label: string; value: 
   );
 }
 
-export default function QuickGuardManagerReport() {
+export default function QuickGuardManagerReport({ compact = false }: { compact?: boolean }) {
   const r: QuickGuardManagerReport = getQuickGuardManagerReport();
 
   const reportingColor = toneHex(r.reportingTone);
   const workflowColor = toneHex(r.workflowStatusTone);
   const businessColor = toneHex(r.businessHealthTone);
+
+  if (compact) {
+    return (
+      <div
+        className="mt-1 pt-1 border-t min-w-0 leading-none"
+        style={{ borderColor: 'rgba(59,130,246,0.20)' }}
+        title={r.observedAt ? `Manager report observed ${r.observedAt}` : undefined}
+      >
+        <div className="flex items-center gap-1 min-w-0">
+          <span className="text-[6px] font-label tracking-[0.12em] text-slate-500 whitespace-nowrap">MANAGER</span>
+          <span className="text-[8px] font-semibold tracking-[0.03em] truncate" style={{ color: reportingColor }}>
+            {r.reportingLabel}
+          </span>
+          <span className="ml-auto font-mono text-[6.5px] text-slate-500 tabular-nums whitespace-nowrap shrink-0">
+            {r.observedAt ? `${r.ageLabel} ago` : '—'}
+          </span>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

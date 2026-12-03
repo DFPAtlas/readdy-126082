@@ -55,6 +55,13 @@ export interface WallWidgetConfigRow {
   display_order: number;
   visible_in_autonomous: boolean;
   is_hub: boolean;
+  /**
+   * Whether this widget contributes to the command-wide SYSTEM STATE verdict.
+   * false = the widget is still shown on the wall, but its site health is
+   * ignored when the badge is calculated (used for a site that is knowingly
+   * unmonitored / out of scope, so it cannot hold the whole wall at DEGRADED).
+   */
+  affects_system_status: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -73,6 +80,7 @@ export interface WallWidgetConfigUpsertInput {
   display_order?: number;
   visible_in_autonomous?: boolean;
   is_hub?: boolean;
+  affects_system_status?: boolean;
 }
 
 // --- Validation --------------------------------------------------------------

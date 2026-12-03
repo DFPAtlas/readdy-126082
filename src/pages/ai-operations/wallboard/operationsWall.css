@@ -1721,3 +1721,23 @@
   overflow: hidden;
 }
 .ow-hal-run { min-width: 0; border-left: 2px solid rgba(34,211,238,0.35); padding-left: 7px; }
+
+/* Streaming run feed — fixed-height entries so rotation never shifts layout. */
+.ow-hal-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow: hidden;
+}
+.ow-hal-row {
+  flex: 0 0 33px;
+  height: 33px;
+  overflow: hidden;
+}
+
+@media (max-height: 950px) {
+  .ow-hal-row {
+    flex: 0 0 30px;
+    height: 30px;
+  }
+}

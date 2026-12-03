@@ -1,19 +1,20 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import type { Project } from '../types';
+import type { Project, SectionKey } from '../types';
 import type { InfraState, ProjectIntegration } from '../infrastructureTypes';
 import { INFRA_STATE_COLORS } from '../infrastructureTypes';
 import { completeness, configured, integrationConflicts } from '../infrastructureUtils';
 import type { ProjectInfrastructureData } from '../useProjectInfrastructure';
-import { formatDate } from '../utils';
+import { formatDate, domainUrl } from '../utils';
 import ConfigureInfrastructureModal from './ConfigureInfrastructureModal';
 
 interface InfrastructureSectionProps {
   project: Project;
   infra: ProjectInfrastructureData;
+  onNavigate?: (key: SectionKey) => void;
 }
 
-export default function InfrastructureSection({ project, infra }: InfrastructureSectionProps) {
+export default function InfrastructureSection({ project, infra, onNavigate }: InfrastructureSectionProps) {
   const [showConfigure, setShowConfigure] = useState(false);
 
   const integration = infra.integration;
@@ -50,14 +51,26 @@ export default function InfrastructureSection({ project, infra }: Infrastructure
             Operational identity for {project.project_name} — domains, Supabase, hosting, DNS, runtime and monitoring.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowConfigure(true)}
-          className="flex items-center gap-1.5 bg-accent-500 hover:bg-accent-400 text-background-950 px-4 py-2 rounded-full text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
-        >
-          <i className="ri-settings-3-line w-4 h-4 flex items-center justify-center"></i>
-          Edit Integrations
-        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('monitoring')}
+              className="flex items-center gap-1.5 bg-background-50 border border-background-200/60 hover:border-accent-500/30 text-foreground-300 hover:text-foreground-100 px-4 py-2 rounded-full text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <i className="ri-pulse-line w-4 h-4 flex items-center justify-center"></i>
+              Live Monitoring Health
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowConfigure(true)}
+            className="flex items-center gap-1.5 bg-accent-500 hover:bg-accent-400 text-background-950 px-4 py-2 rounded-full text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <i className="ri-settings-3-line w-4 h-4 flex items-center justify-center"></i>
+            Edit Integrations
+          </button>
+        </div>
       </div>
 
       {/* Error state */}
@@ -160,6 +173,9 @@ export default function InfrastructureSection({ project, infra }: Infrastructure
                   + {comp.optionalConfigured} optional integration configured (staging).
                 </p>
               )}
+              <p className="text-[10px] text-foreground-600 mt-3 leading-relaxed">
+                Completeness counts configured fields only — it is not live health and never implies a check passed.
+              </p>
             </div>
 
             <div className="bg-background-50 border border-background-200/60 rounded-lg p-5">
@@ -319,7 +335,9 @@ export default function InfrastructureSection({ project, infra }: Infrastructure
               actions={
                 <>
                   <CopyButton text={integration?.dns_zone ?? ''} disabled={!integration?.dns_zone} label="Copy Zone" />
-                  {project.domain_live && <ExternalButton href={`https://${project.domain_live}`} label="Open Domain" />}
+                  {domainUrl(project.domain_live) && (
+                    <ExternalButton href={domainUrl(project.domain_live)!} label="Open Domain" />
+                  )}
                 </>
               }
             >
@@ -463,7 +481,7 @@ function DomainCard({
         <>
           <p className="text-sm font-mono text-foreground-100 truncate mb-3">{domain}</p>
           <div className="flex items-center gap-2 flex-wrap">
-            <ExternalButton href={`https://${domain}`} label="Open Site" />
+            {domainUrl(domain) && <ExternalButton href={domainUrl(domain)!} label="Open Site" />}
             <CopyButton text={domain} label="Copy" />
           </div>
           <p className="text-[10px] text-foreground-500 mt-2">

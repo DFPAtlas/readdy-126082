@@ -1,6 +1,7 @@
 export interface MonitoredWebsite {
   id: number;
-  project_id: number;
+  project_id: number | null;
+  site_key?: string | null;
   website_name: string;
   environment: string;
   url: string;
@@ -17,7 +18,8 @@ export interface MonitoredWebsite {
 
 export interface SupabaseMonitor {
   id: number;
-  project_id: number;
+  project_id: number | null;
+  site_key?: string | null;
   supabase_project_name: string;
   supabase_url: string | null;
   anon_key_configured: boolean;
@@ -28,6 +30,11 @@ export interface SupabaseMonitor {
   edge_functions_status: string;
   realtime_status: string;
   last_checked_at: string | null;
+  /** Dedicated database heartbeat telemetry (separate from the legacy row check). */
+  database_latency_ms?: number | null;
+  database_last_heartbeat_at?: string | null;
+  database_error_code?: string | null;
+  database_error_reason?: string | null;
   notes: string | null;
   created_at: string;
   updated_at: string;

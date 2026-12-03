@@ -51,27 +51,26 @@ export default function OperationsWallHeader() {
     .join('\n');
 
   return (
-    <header className="shrink-0 flex items-stretch justify-between border-b border-cyan-400/15 h-[64px]">
-      {/* Left — title */}
-      <div className="flex items-center gap-4 pl-6">
-        <div className="flex items-baseline gap-3 whitespace-nowrap">
+    <header className="shrink-0 flex items-stretch justify-between gap-4 border-b border-cyan-400/15 h-[64px] overflow-hidden">
+      {/* Left — title, with the strapline stacked directly beneath it so it
+          never competes with the numbers on the right for horizontal space. */}
+      <div className="flex min-w-0 flex-col justify-center gap-1 pl-6">
+        <div className="flex items-center gap-3 whitespace-nowrap leading-none">
           <span className="text-[26px] font-bold tracking-[0.18em] text-slate-100 font-heading">
             DFP COMMAND
           </span>
-          <span className="w-[3px] h-[26px] self-center ow-rail" />
+          <span className="w-[3px] h-[26px] shrink-0 ow-rail" />
           <span className="text-[26px] font-semibold tracking-[0.18em] text-cyan-300 font-heading">
             OPERATIONS WALL
           </span>
         </div>
-        <div className="hidden xl:flex flex-col leading-tight border-l border-cyan-400/15 pl-4">
-          <span className="text-[10px] font-label tracking-[0.22em] text-slate-400">
-            PEOPLE // PLATFORMS // PROGRESS // ALWAYS ON
-          </span>
-        </div>
+        <span className="hidden xl:block text-[9px] font-label tracking-[0.18em] text-slate-400 whitespace-nowrap leading-none">
+          PEOPLE // PLATFORMS // PROGRESS // ALWAYS ON
+        </span>
       </div>
 
       {/* Right — user totals + clock + system state */}
-      <div className="flex items-center gap-5 pr-6">
+      <div className="flex shrink-0 items-center gap-5 pr-6">
         {/* Platform user totals — grand total across every platform. ONLINE NOW
             is live presence; TOTAL USERS sums each platform's OWN reported
             account count and names its coverage honestly. */}
@@ -109,10 +108,10 @@ export default function OperationsWallHeader() {
         </div>
 
         <div className="flex flex-col items-end leading-tight">
-          <span className="text-[11px] font-label tracking-[0.18em] text-slate-400">
+          <span className="text-[11px] font-label tracking-[0.16em] text-slate-400 whitespace-nowrap">
             {formatWallDate(now)}
           </span>
-          <span className="text-[12px] font-label tracking-[0.18em] text-slate-500">
+          <span className="text-[10px] font-label tracking-[0.14em] text-slate-500 whitespace-nowrap">
             {timezoneLabel(now)}
           </span>
         </div>

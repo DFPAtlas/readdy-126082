@@ -95,6 +95,7 @@ export default function WallWidgetsPage() {
         brand_color: input.brand_color,
         visible_on_wall: input.visible_on_wall,
         visible_in_autonomous: input.visible_in_autonomous,
+        affects_system_status: input.affects_system_status,
       });
       if (e) return { error: e };
     } else {
@@ -106,13 +107,15 @@ export default function WallWidgetsPage() {
     return { error: null };
   };
 
-  const toggle = async (w: WallWidgetConfigRow, field: 'wall' | 'auto') => {
+  const toggle = async (w: WallWidgetConfigRow, field: 'wall' | 'auto' | 'status') => {
     setMutating(true);
     setActionError(null);
     const patch =
       field === 'wall'
         ? { visible_on_wall: !w.visible_on_wall }
-        : { visible_in_autonomous: !w.visible_in_autonomous };
+        : field === 'auto'
+          ? { visible_in_autonomous: !w.visible_in_autonomous }
+          : { affects_system_status: !w.affects_system_status };
     const { error: e } = await updateWallWidgetConfig(w.site_id, patch);
     if (e) setActionError(e);
     else await load();
@@ -272,6 +275,12 @@ export default function WallWidgetsPage() {
                   <div className="flex items-center gap-2 flex-wrap">
                     <ToggleSwitch checked={w.visible_on_wall} label="Wall" disabled={mutating} onChange={() => void toggle(w, 'wall')} />
                     <ToggleSwitch checked={w.visible_in_autonomous} label="Autonomous" disabled={mutating} onChange={() => void toggle(w, 'auto')} />
+                    <ToggleSwitch
+                      checked={w.affects_system_status}
+                      label={w.affects_system_status ? 'Counts in status' : 'Excluded from status'}
+                      disabled={mutating}
+                      onChange={() => void toggle(w, 'status')}
+                    />
 
                     <div className="flex items-center gap-1 ml-1">
                       <button

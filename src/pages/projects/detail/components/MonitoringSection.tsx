@@ -17,7 +17,11 @@ import {
   productionState,
   stagingState,
   runtimeState,
-  backendState,
+  databaseState,
+  databaseHealth,
+  databaseHeartbeatAt,
+  databaseObservationAt,
+  supabaseAreaChecks,
   agentsState,
   edgeFunctionsState,
   webhooksState,
@@ -27,8 +31,10 @@ import {
   normalizeSeverity,
   isActiveStatus,
   buildRecentChecks,
+  freshnessLabel,
+  CHECK_FRESHNESS_THRESHOLD_MINUTES,
 } from '../monitoringUtils';
-import { formatRelative, formatDate } from '../utils';
+import { formatRelative, formatDate, absoluteUrl, normalizeHostname } from '../utils';
 import type { ProjectMonitoringData } from '../useProjectMonitoring';
 import {
   MonitorStateBadge,
@@ -68,7 +74,8 @@ export default function MonitoringSection({ project, monitoring, integration, on
     runtimeNode: integration?.runtime_node,
   };
 
-  const anyLoadFailed = Object.keys(monitoring.errors).length > 0;
+  const sourceErrors = monitoring.errors;
+  const thresholdMinutes = CHECK_FRESHNESS_THRESHOLD_MINUTES;
 
   const health = deriveProjectHealth({
     websites: monitoring.websites,
@@ -79,7 +86,8 @@ export default function MonitoringSection({ project, monitoring, integration, on
     incidents: monitoring.incidents,
     alerts: monitoring.alerts,
     config,
-    anyLoadFailed,
+    sourceErrors,
+    freshnessThresholdMinutes: thresholdMinutes,
   });
 
   const summary = computeMonitoringSummary({
@@ -91,27 +99,40 @@ export default function MonitoringSection({ project, monitoring, integration, on
     incidents: monitoring.incidents,
     alerts: monitoring.alerts,
     config,
-    anyLoadFailed,
+    sourceErrors,
+    freshnessThresholdMinutes: thresholdMinutes,
   });
 
-  const prod = productionState(monitoring.websites, productionUrlConfigured);
-  const stage = stagingState(monitoring.websites, stagingUrlConfigured);
+  const prod = productionState(monitoring.websites, productionUrlConfigured, thresholdMinutes);
+  const stage = stagingState(monitoring.websites, stagingUrlConfigured, thresholdMinutes);
   const runtime = runtimeState(runtimeNodeConfigured);
-  const backend = backendState(monitoring.supabaseMonitors[0], supabaseRefConfigured);
-  const ai = agentsState(monitoring.agents);
-  const edge = edgeFunctionsState(monitoring.edgeFunctions);
-  const webhook = webhooksState(monitoring.webhooks);
+  const backend = databaseState(monitoring.supabaseMonitors[0], thresholdMinutes);
+  const ai = agentsState(monitoring.agents, thresholdMinutes);
+  const edge = edgeFunctionsState(monitoring.edgeFunctions, thresholdMinutes);
+  const webhook = webhooksState(monitoring.webhooks, thresholdMinutes);
 
   const live = websiteForEnvironment(monitoring.websites, 'live');
   const stagingSite = websiteForEnvironment(monitoring.websites, 'staging');
   const supabaseMonitor = monitoring.supabaseMonitors[0];
+  const databaseObs = databaseHealth(supabaseMonitor, thresholdMinutes);
+  /** The current observation is dated by the timestamp that matches its outcome:
+   *  a failed/slow/check_error attempt is dated by that attempt, never by an
+   *  older successful heartbeat. */
+  const databaseChecked = databaseObs?.observationAt ?? null;
+  const databaseHeartbeat = databaseObs?.lastSuccessAt ?? null;
+  const areaChecks = supabaseAreaChecks(supabaseMonitor);
 
   const activeAlerts = monitoring.alerts.filter((a) => isActiveStatus(a.status));
   const activeIncidents = monitoring.incidents.filter((i) => isActiveStatus(i.status));
 
   const lastCheck = computeLastCheck(monitoring);
 
-  const recentChecks = buildRecentChecks(monitoring.websites, monitoring.edgeFunctions, monitoring.agents);
+  const recentChecks = buildRecentChecks(
+    monitoring.websites,
+    monitoring.edgeFunctions,
+    monitoring.agents,
+    monitoring.supabaseMonitors,
+  );
 
   const notConfigured = health === 'NOT CONFIGURED';
 
@@ -174,16 +195,28 @@ export default function MonitoringSection({ project, monitoring, integration, on
           <p className="text-sm text-foreground-500 mt-1">
             Operational health for {project.project_name} — reachability, runtime, backend and alerts.
           </p>
+          <p className="flex items-center gap-1.5 text-[11px] text-foreground-600 mt-2">
+            <i className="ri-time-line w-3.5 h-3.5 flex items-center justify-center"></i>
+            Auto-refresh every 30s while this tab is visible
+            <span className="text-foreground-700">·</span>
+            {monitoring.refreshing
+              ? 'Refreshing…'
+              : monitoring.lastLoadedAt
+                ? `Read ${formatRelative(monitoring.lastLoadedAt) ?? 'just now'}`
+                : 'Not read yet'}
+          </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
             onClick={monitoring.refresh}
-            disabled={!monitoring.configured}
+            disabled={!monitoring.configured || monitoring.refreshing}
             className="flex items-center gap-1.5 bg-background-50 border border-background-200/60 hover:border-accent-500/30 text-foreground-300 hover:text-foreground-100 px-4 py-2 rounded-full text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            <i className="ri-refresh-line w-4 h-4 flex items-center justify-center"></i>
-            Refresh Status
+            <i
+              className={`${monitoring.refreshing ? 'ri-loader-4-line animate-spin' : 'ri-refresh-line'} w-4 h-4 flex items-center justify-center`}
+            ></i>
+            {monitoring.refreshing ? 'Refreshing…' : 'Refresh Status'}
           </button>
           <Link
             to="/system-status"
@@ -228,7 +261,7 @@ export default function MonitoringSection({ project, monitoring, integration, on
           </div>
         </div>
         <p className="text-sm text-foreground-400 mt-3 leading-relaxed">{healthNote}</p>
-        <StalenessNote />
+        <StalenessNote thresholdMinutes={thresholdMinutes} />
       </div>
 
       {/* Critical banner */}
@@ -271,19 +304,30 @@ export default function MonitoringSection({ project, monitoring, integration, on
           title="Production"
           icon="ri-global-line"
           source="DFP Command"
-          actions={live ? <ExternalLink href={live.url} label="Open Site" /> : undefined}
+          actions={
+            live && absoluteUrl(live.url)
+              ? <ExternalLink href={absoluteUrl(live.url)!} label="Open Site" />
+              : undefined
+          }
         >
           {live ? (
             <div className="space-y-3">
               <div className="flex items-center gap-2 flex-wrap">
                 <MonitorStateBadge state={prod} />
-                <FreshnessBadge lastCheckedAt={live.last_checked_at} />
+                <FreshnessBadge lastCheckedAt={live.last_checked_at} thresholdMinutes={thresholdMinutes} />
+                {freshnessLabel(live.last_checked_at, thresholdMinutes) && (
+                  <span className="text-[10px] text-foreground-600 whitespace-nowrap">
+                    {freshnessLabel(live.last_checked_at, thresholdMinutes)}
+                  </span>
+                )}
               </div>
               <FieldRow label="Domain" value={live.url} mono />
+              <FieldRow label="Check Result" value={live.status} />
               <FieldRow label="HTTP Status" value={live.last_status_code != null ? String(live.last_status_code) : '—'} />
               <FieldRow label="Response Time" value={live.last_response_time_ms != null ? `${live.last_response_time_ms} ms` : '—'} />
               <FieldRow label="SSL" value={live.ssl_status ?? '—'} />
-              <FieldRow label="Last Check" value={live.last_checked_at ? formatDate(live.last_checked_at) : '—'} />
+              <FieldRow label="Last Check" value={formatCheckTime(live.last_checked_at)} mono />
+              <FieldRow label="Source" value="Website check · internal_monitored_websites" />
             </div>
           ) : productionUrlConfigured ? (
             <EmptyNote text="Production is configured but has no reachability check yet." />
@@ -296,18 +340,23 @@ export default function MonitoringSection({ project, monitoring, integration, on
           title="Staging"
           icon="ri-stack-line"
           source="DFP Command"
-          actions={stagingSite ? <ExternalLink href={stagingSite.url} label="Open Staging" /> : undefined}
+          actions={
+            stagingSite && absoluteUrl(stagingSite.url)
+              ? <ExternalLink href={absoluteUrl(stagingSite.url)!} label="Open Staging" />
+              : undefined
+          }
         >
           {stagingSite ? (
             <div className="space-y-3">
               <div className="flex items-center gap-2 flex-wrap">
                 <MonitorStateBadge state={stage} />
-                <FreshnessBadge lastCheckedAt={stagingSite.last_checked_at} />
+                <FreshnessBadge lastCheckedAt={stagingSite.last_checked_at} thresholdMinutes={thresholdMinutes} />
               </div>
               <FieldRow label="Domain" value={stagingSite.url} mono />
+              <FieldRow label="Check Result" value={stagingSite.status} />
               <FieldRow label="HTTP Status" value={stagingSite.last_status_code != null ? String(stagingSite.last_status_code) : '—'} />
               <FieldRow label="Response Time" value={stagingSite.last_response_time_ms != null ? `${stagingSite.last_response_time_ms} ms` : '—'} />
-              <FieldRow label="Last Check" value={stagingSite.last_checked_at ? formatDate(stagingSite.last_checked_at) : '—'} />
+              <FieldRow label="Last Check" value={formatCheckTime(stagingSite.last_checked_at)} mono />
             </div>
           ) : stagingUrlConfigured ? (
             <EmptyNote text="Staging is configured but has no reachability check yet." />
@@ -355,15 +404,65 @@ export default function MonitoringSection({ project, monitoring, integration, on
             <div className="space-y-3">
               <div className="flex items-center gap-2 flex-wrap">
                 <MonitorStateBadge state={backend} />
-                <FreshnessBadge lastCheckedAt={supabaseMonitor.last_checked_at} />
+                <FreshnessBadge lastCheckedAt={databaseChecked} thresholdMinutes={thresholdMinutes} />
+                <span className="text-[10px] text-foreground-600 whitespace-nowrap">
+                  {freshnessLabel(databaseChecked, thresholdMinutes)}
+                </span>
               </div>
               <FieldRow label="Project" value={supabaseMonitor.supabase_project_name} />
               <div className="grid grid-cols-2 gap-3">
-                <FieldRow label="Database" value={supabaseMonitor.database_status} />
-                <FieldRow label="Auth" value={supabaseMonitor.auth_status} />
-                <FieldRow label="Storage" value={supabaseMonitor.storage_status} />
-                <FieldRow label="Edge Functions" value={supabaseMonitor.edge_functions_status} />
-                <FieldRow label="Realtime" value={supabaseMonitor.realtime_status} />
+                <FieldRow label="Heartbeat Result" value={supabaseMonitor.database_status} />
+                <FieldRow
+                  label="Latency"
+                  value={supabaseMonitor.database_latency_ms != null ? `${supabaseMonitor.database_latency_ms} ms` : '—'}
+                />
+                <FieldRow label="Last Attempt" value={formatCheckTime(databaseObs?.lastAttemptAt)} mono />
+                <FieldRow label="Last Success" value={formatCheckTime(databaseObs?.lastSuccessAt)} mono />
+                <FieldRow label="Source" value="DB heartbeat · internal_supabase_monitors" />
+              </div>
+              {databaseObs && databaseObs.evidence === 'last-known' && (
+                <p className="text-xs text-orange-400 leading-relaxed">
+                  Last known result only — no check has succeeded inside the freshness window, so this is not a
+                  verified current outage.
+                </p>
+              )}
+              {databaseObs && databaseObs.status === 'check_error' && (
+                <p className="text-xs text-foreground-400 leading-relaxed">
+                  The heartbeat check could not complete, so database availability is undetermined — not a confirmed
+                  outage and not healthy.
+                </p>
+              )}
+              {supabaseMonitor.database_error_code && (
+                <p className="text-xs text-red-400 leading-relaxed">
+                  {supabaseMonitor.database_error_code}
+                  {supabaseMonitor.database_error_reason ? ` — ${supabaseMonitor.database_error_reason}` : ''}
+                </p>
+              )}
+              <div className="pt-3 border-t border-background-200/60">
+                <p className="text-[10px] font-label text-foreground-500 uppercase tracking-wide mb-2">
+                  Other backend areas
+                </p>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-2">
+                  {areaChecks.map((area) => (
+                    <div key={area.key} className="flex items-center justify-between gap-2 min-w-0">
+                      <span className="text-xs text-foreground-400 truncate">{area.label}</span>
+                      <span
+                        className={`text-[10px] font-label px-1.5 py-0.5 rounded whitespace-nowrap ${
+                          area.hasIndependentCheck
+                            ? 'bg-background-200/60 text-foreground-300'
+                            : 'bg-foreground-500/10 text-foreground-500'
+                        }`}
+                        title={area.hasIndependentCheck ? 'Covered by the database heartbeat' : 'No independent check'}
+                      >
+                        {area.hasIndependentCheck ? area.value : `No independent check · ${area.value}`}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[10px] text-foreground-600 mt-2 leading-relaxed">
+                  Only the database heartbeat is exercised. Auth, storage, edge functions and realtime are stored
+                  values without an independent probe, so they are never asserted verified healthy here.
+                </p>
               </div>
             </div>
           ) : supabaseRefConfigured ? (
@@ -557,8 +656,16 @@ export default function MonitoringSection({ project, monitoring, integration, on
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-3">
           <FieldRow label="Provider" value={integration?.monitoring_provider} />
           <FieldRow label="Target" value={integration?.monitoring_target} mono />
-          <FieldRow label="Production URL" value={integration?.production_url ?? project.domain_live} mono />
-          <FieldRow label="Staging URL" value={integration?.staging_url ?? project.domain_staging} mono />
+          <FieldRow
+            label="Production URL"
+            value={normalizeHostname(integration?.production_url ?? project.domain_live) || null}
+            mono
+          />
+          <FieldRow
+            label="Staging URL"
+            value={normalizeHostname(integration?.staging_url ?? project.domain_staging) || null}
+            mono
+          />
           <FieldRow label="Runtime Node" value={integration?.runtime_node} mono />
           <FieldRow label="Backend Ref" value={integration?.supabase_project_ref} mono />
         </div>
@@ -584,10 +691,18 @@ export default function MonitoringSection({ project, monitoring, integration, on
               <div key={c.key} className="py-2.5 flex items-center justify-between gap-3">
                 <div className="min-w-0 flex-1">
                   <p className="text-sm text-foreground-200 truncate">{c.component}</p>
-                  <p className="text-[10px] text-foreground-500">{formatDate(c.time)}</p>
+                  <p className="text-[10px] text-foreground-500">
+                    {formatCheckTime(c.time)} · {c.source}
+                  </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <span className={`text-[10px] font-label px-1.5 py-0.5 rounded capitalize whitespace-nowrap ${agentStatusStyle(c.result)}`}>{c.result}</span>
+                  <span
+                    className={`text-[10px] font-label px-1.5 py-0.5 rounded capitalize whitespace-nowrap ${agentStatusStyle(
+                      c.result.split(' · ')[0],
+                    )}`}
+                  >
+                    {c.result}
+                  </span>
                   {c.durationMs != null && <span className="text-[10px] text-foreground-500 whitespace-nowrap">{c.durationMs}ms</span>}
                 </div>
               </div>
@@ -659,12 +774,31 @@ function DependencyRow({ label, state, note }: { label: string; state: Component
 function computeLastCheck(monitoring: ProjectMonitoringData): string {
   const times: string[] = [];
   for (const w of monitoring.websites) if (w.last_checked_at) times.push(w.last_checked_at);
-  for (const s of monitoring.supabaseMonitors) if (s.last_checked_at) times.push(s.last_checked_at);
+  for (const s of monitoring.supabaseMonitors) {
+    const attempt = databaseObservationAt(s);
+    if (attempt) times.push(attempt);
+    const success = databaseHeartbeatAt(s);
+    if (success) times.push(success);
+  }
   for (const f of monitoring.edgeFunctions) if (f.last_success_at) times.push(f.last_success_at);
   for (const a of monitoring.agents) if (a.last_run_at) times.push(a.last_run_at);
   if (times.length === 0) return 'Never';
   const latest = times.map((t) => new Date(t).getTime()).reduce((m, t) => Math.max(m, t), 0);
   return formatRelative(new Date(latest).toISOString()) ?? formatDate(new Date(latest).toISOString());
+}
+
+function formatCheckTime(value: string | null | undefined): string {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  });
 }
 
 function agentStatusStyle(status: string): string {

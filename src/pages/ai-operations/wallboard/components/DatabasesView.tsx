@@ -111,6 +111,12 @@ function DatabaseCardView({ card }: { card: DatabaseCard }) {
         ))}
       </div>
 
+      {card.databaseErrorCode ? (
+        <p className="mt-2 text-[10px] font-label text-secondary-300 leading-tight">
+          {card.databaseErrorReason ?? card.databaseErrorCode}
+        </p>
+      ) : null}
+
       <div className="mt-auto pt-3 flex items-center justify-between gap-2 border-t border-background-200/40">
         <div className="flex items-center gap-2">
           <span className="inline-flex items-center gap-1 text-[10px] font-label text-foreground-500 whitespace-nowrap">
