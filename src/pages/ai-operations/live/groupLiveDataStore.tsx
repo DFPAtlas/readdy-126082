@@ -274,7 +274,27 @@ function buildResolutionMaps(
   return { siteKeyByUuid, siteNameByUuid, agentKeyByUuid, agentNameByUuid };
 }
 
-export async function refreshGroupLiveData(): Promise<void> {
+let refreshInFlight: Promise<void> | null = null;
+
+export function refreshGroupLiveData(): Promise<void> {
+  if (refreshInFlight) return refreshInFlight;
+
+  refreshInFlight = Promise.resolve()
+    .then(loadGroupLiveData)
+    .catch(() => {
+      setSnapshot({
+        ...emptySnapshot(),
+        error: 'Unable to load AI Operations data. Please try again.',
+      });
+    })
+    .finally(() => {
+      refreshInFlight = null;
+    });
+
+  return refreshInFlight;
+}
+
+async function loadGroupLiveData(): Promise<void> {
   setSnapshot({ ...getSnapshot(), loading: true });
 
   const [
