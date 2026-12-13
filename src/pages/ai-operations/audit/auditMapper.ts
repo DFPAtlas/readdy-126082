@@ -36,6 +36,7 @@ import type {
   RiskClass,
   Severity,
 } from '@/pages/ai-operations/types';
+import { AUDIT_OUTCOME } from '@/pages/ai-operations/constants';
 import type { AiAuditEventRow, AiAuditEvidenceRow } from '@/lib/ai-operations';
 
 // Resolved cross-table maps (site/agent/run/approval key & name by UUID),
@@ -47,6 +48,13 @@ export interface AuditResolutionContext {
   agentNameById: Map<string, string>;
   runKeyById: Map<string, string>;
   approvalKeyById: Map<string, string>;
+}
+
+function normalizeAuditOutcome(value: string | null | undefined): AuditOutcome {
+  if (value === 'failure') return 'failed';
+  return value != null && Object.prototype.hasOwnProperty.call(AUDIT_OUTCOME, value)
+    ? value as AuditOutcome
+    : 'unknown';
 }
 
 function formatDateTime(iso: string | null): string {
@@ -163,7 +171,7 @@ export function mapAuditEventRowToRecord(
     timestamp: formatDateTime(row.occurred_at) || demo?.timestamp || '—',
     eventType: (row.event_type as AuditEventType) ?? (demo?.eventType ?? 'other'),
     action: row.action ?? demo?.action ?? 'Audit event',
-    outcome: (row.outcome as AuditOutcome) ?? (demo?.outcome ?? 'informational'),
+    outcome: normalizeAuditOutcome(row.outcome),
     severity: (row.severity as Severity) ?? (demo?.severity ?? 'low'),
     siteId: siteKey,
     siteName,
