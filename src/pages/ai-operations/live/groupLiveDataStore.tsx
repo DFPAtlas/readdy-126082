@@ -284,6 +284,7 @@ export function refreshGroupLiveData(): Promise<void> {
     .catch(() => {
       setSnapshot({
         ...emptySnapshot(),
+        loading: false,
         error: 'Unable to load AI Operations data. Please try again.',
       });
     })
