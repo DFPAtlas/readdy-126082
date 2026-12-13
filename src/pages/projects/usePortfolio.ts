@@ -368,7 +368,6 @@ export function usePortfolio(): PortfolioData {
           supabaseRef: integration?.supabase_project_ref,
           runtimeNode: integration?.runtime_node,
         },
-        anyLoadFailed: errors.monitoring,
       };
 
       const latestApproval = (approvalMap.get(project.id) ?? [])

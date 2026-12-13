@@ -186,7 +186,12 @@ export function deriveHealthIndicator(
   const isLive = project.status === 'live' || project.launched_at != null;
   if (!isLive) return { state: 'PRE_LAUNCH', detail: 'Not yet live' };
 
-  const health = deriveProjectHealth({ ...monitoringInputs, anyLoadFailed });
+  const health = deriveProjectHealth({
+    ...monitoringInputs,
+    sourceErrors: anyLoadFailed
+      ? { ...monitoringInputs.sourceErrors, portfolio: 'Portfolio monitoring data unavailable' }
+      : monitoringInputs.sourceErrors,
+  });
   if (health === 'NOT CONFIGURED') {
     return { state: 'NOT_CONFIGURED', detail: 'Monitoring not configured' };
   }
