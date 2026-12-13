@@ -172,6 +172,9 @@ export function normalizeDatabaseStatus(status: string | null | undefined): Data
     case 'failed':
     case 'down':
       return 'offline';
+    // A bare legacy "error" records that the check could not complete; it is
+    // not evidence that the database itself is down.
+    case 'error':
     case 'check_error':
     case 'check-error':
     case 'checkerror':
@@ -179,9 +182,6 @@ export function normalizeDatabaseStatus(status: string | null | undefined): Data
     case 'probe-error':
     case 'probe_timeout':
     case 'timeout':
-    // A bare legacy "error" records that the check could not complete; it is
-    // not evidence that the database itself is down.
-    case 'error':
       return 'check_error';
     default:
       return 'unknown';
