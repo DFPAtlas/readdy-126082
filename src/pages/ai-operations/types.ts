@@ -1941,7 +1941,12 @@ export type AuditOutcome =
   | 'rejected'
   | 'warning'
   | 'partial'
-  | 'informational';
+  | 'informational'
+  | 'created'
+  | 'started'
+  | 'expired'
+  | 'review_required'
+  | 'unknown';
 
 export type EvidenceType =
   | 'diagnostic'
