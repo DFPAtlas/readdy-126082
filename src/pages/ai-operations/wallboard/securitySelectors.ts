@@ -174,8 +174,36 @@ function isOperationallyExcluded(c: AiToolConnectionRow): boolean {
  */
 type ConnectionEvidence = 'excluded' | 'healthy' | 'warning' | 'failure' | 'unknown';
 
+const SCHEDULED_CONNECTION_KEYS: Readonly<Partial<Record<string, string>>> = {
+  'CON-SUPABASE': 'supabase',
+  'CON-GITHUB': 'github',
+  'CON-EMAIL': 'resend',
+  'CON-STRIPE': 'stripe',
+};
+
+// Scheduled rules run every 15 minutes, with up to 5 minutes of cron alignment.
+const SCHEDULED_CHECK_FRESH_MS = 21 * 60 * 1000;
+
 function connectionEvidence(c: AiToolConnectionRow): ConnectionEvidence {
   if (isOperationallyExcluded(c)) return 'excluded';
+  const key = SCHEDULED_CONNECTION_KEYS[c.connection_key];
+  const check = key
+    ? getRuntimeHealthState().checks.find(
+        (row) => row.connection_key === key && row.environment === 'production',
+      )
+    : undefined;
+  const checkTime = Date.parse(check?.checked_at ?? '');
+  const registryTime = Date.parse(c.last_checked_at ?? '');
+  if (check && (!Number.isFinite(registryTime) || checkTime >= registryTime)) {
+    const age = Date.now() - checkTime;
+    if (age < 0 || age > SCHEDULED_CHECK_FRESH_MS) return 'unknown';
+    if (check.status === 'healthy' && check.reachable === true && check.authenticated === true) {
+      return 'healthy';
+    }
+    if (check.status === 'degraded') return 'warning';
+    return 'unknown';
+  }
+
   if (connectionFreshness(c.last_checked_at) !== 'fresh') return 'unknown';
 
   const status = (c.status ?? '').toLowerCase();
@@ -350,7 +378,7 @@ export function getSafetyAssessment(): SafetyAssessment {
   const criticalFailures: AiToolConnectionRow[] = [];
   const nonCriticalFailures: AiToolConnectionRow[] = [];
   const warnings: AiToolConnectionRow[] = [];
-  let hasUnknownEvidence = false;
+  const unknownConnections: string[] = [];
   let enabledCount = 0;
 
   for (const c of data.tools) {
@@ -364,7 +392,7 @@ export function getSafetyAssessment(): SafetyAssessment {
     } else if (e === 'warning') {
       warnings.push(c);
     } else if (e === 'unknown') {
-      hasUnknownEvidence = true;
+      unknownConnections.push(c.name);
     }
   }
 
@@ -396,7 +424,7 @@ export function getSafetyAssessment(): SafetyAssessment {
   }
 
   // 3. NOMINAL — every enabled source fresh and healthy, monitoring reachable.
-  if (!monitoringUnavailable && !hasUnknownEvidence && enabledCount > 0) {
+  if (!monitoringUnavailable && unknownConnections.length === 0 && enabledCount > 0) {
     return {
       status: 'nominal',
       label: 'NOMINAL',
@@ -409,7 +437,12 @@ export function getSafetyAssessment(): SafetyAssessment {
   if (monitoringUnavailable) {
     return { status: 'unknown', label: 'UNKNOWN', detail: 'Monitoring incomplete.', tone: 'secondary' };
   }
-  return { status: 'unknown', label: 'UNKNOWN', detail: 'Connection checks have no timestamps.', tone: 'secondary' };
+  const firstUnknown = unknownConnections.slice(0, 3).join(', ');
+  const remaining = unknownConnections.length - 3;
+  const detail = firstUnknown
+    ? `No fresh verified check: ${firstUnknown}${remaining > 0 ? ` and ${remaining} more` : ''}.`
+    : 'No enabled connection checks.';
+  return { status: 'unknown', label: 'UNKNOWN', detail, tone: 'secondary' };
 }
 
 export function getSecuritySummary(): SecuritySummary {
