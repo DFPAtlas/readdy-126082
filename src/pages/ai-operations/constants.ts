@@ -1132,6 +1132,11 @@ export const AUDIT_OUTCOME: Record<AuditOutcome, StatusDisplay> = {
   warning: { tone: 'amber', label: 'Warning' },
   partial: { tone: 'amber', label: 'Partial' },
   informational: { tone: 'secondary', label: 'Informational' },
+  created: { tone: 'secondary', label: 'Created' },
+  started: { tone: 'accent', label: 'Started' },
+  expired: { tone: 'secondary', label: 'Expired' },
+  review_required: { tone: 'amber', label: 'Review Required' },
+  unknown: { tone: 'secondary', label: 'Unknown' },
 };
 
 export const EVIDENCE_TYPE_LABELS: Record<EvidenceType, string> = {
@@ -1191,6 +1196,11 @@ export const AUDIT_OUTCOME_OPTIONS: AuditOutcome[] = [
   'warning',
   'partial',
   'informational',
+  'created',
+  'started',
+  'expired',
+  'review_required',
+  'unknown',
 ];
 
 export const EVIDENCE_TYPE_OPTIONS: EvidenceType[] = [
