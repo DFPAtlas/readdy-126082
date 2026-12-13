@@ -54,19 +54,43 @@ import type {
 } from '@/lib/ai-operations';
 import { getGroupLiveData } from '@/pages/ai-operations/live/groupLiveDataStore';
 
-// --- Status value narrowing (DB strings already match the frontend unions) ----
+import {
+  SITE_STATUS,
+  AI_STATUS,
+  AGENT_STATUS,
+  AGENT_HEALTH,
+  RISK_LEVEL,
+  RUN_STATUS,
+  RUN_PRIORITY,
+  RISK_CLASS,
+  APPROVAL_STATUS,
+  SEVERITY,
+  HEALTH_STATUS,
+} from '@/pages/ai-operations/constants';
 
-const asSiteAiStatus = (v: string): SiteAiStatus => (v as SiteAiStatus) ?? 'unknown';
-const asAiStatus = (v: string): AiStatus => (v as AiStatus) ?? 'not_configured';
-const asAgentStatus = (v: string): AgentStatus => (v as AgentStatus) ?? 'not_configured';
-const asAgentHealth = (v: string): AgentHealth => (v as AgentHealth) ?? 'unknown';
-const asRiskLevel = (v: string | null | undefined): RiskLevel => (v as RiskLevel) ?? 'low';
-const asRunStatus = (v: string): RunStatus => (v as RunStatus) ?? 'draft';
-const asRunPriority = (v: string | null | undefined): RunPriority => (v as RunPriority) ?? 'normal';
-const asRiskClass = (v: string | null | undefined): RiskClass => (v as RiskClass) ?? 'green';
-const asApprovalStatus = (v: string): ApprovalStatus => (v as ApprovalStatus) ?? 'draft';
-const asSeverity = (v: string | null | undefined): Severity => (v as Severity) ?? 'info';
-const asHealthStatus = (v: string | null | undefined): HealthStatus => (v as HealthStatus) ?? 'unknown';
+// --- Status value narrowing ----------------------------------------------------
+
+function knownStatus<T extends string>(
+  value: string | null | undefined,
+  display: Record<T, unknown>,
+  fallback: NoInfer<T>,
+): T {
+  return value != null && Object.prototype.hasOwnProperty.call(display, value)
+    ? value as T
+    : fallback;
+}
+
+const asSiteAiStatus = (value: string | null | undefined): SiteAiStatus => knownStatus(value, SITE_STATUS, 'unknown');
+const asAiStatus = (value: string | null | undefined): AiStatus => knownStatus(value, AI_STATUS, 'not_configured');
+const asAgentStatus = (value: string | null | undefined): AgentStatus => knownStatus(value, AGENT_STATUS, 'not_configured');
+const asAgentHealth = (value: string | null | undefined): AgentHealth => knownStatus(value, AGENT_HEALTH, 'unknown');
+const asRiskLevel = (value: string | null | undefined): RiskLevel => knownStatus(value, RISK_LEVEL, 'low');
+const asRunStatus = (value: string | null | undefined): RunStatus => knownStatus(value, RUN_STATUS, 'draft');
+const asRunPriority = (value: string | null | undefined): RunPriority => knownStatus(value, RUN_PRIORITY, 'normal');
+const asRiskClass = (value: string | null | undefined): RiskClass => knownStatus(value, RISK_CLASS, 'green');
+const asApprovalStatus = (value: string | null | undefined): ApprovalStatus => knownStatus(value, APPROVAL_STATUS, 'draft');
+const asSeverity = (value: string | null | undefined): Severity => knownStatus(value, SEVERITY, 'info');
+const asHealthStatus = (value: string | null | undefined): HealthStatus => knownStatus(value, HEALTH_STATUS, 'unknown');
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -504,7 +528,7 @@ export function getProviderHealth(): ProviderHealth[] {
   const data = getGroupLiveData();
   return data.providers.map((p) => ({
     provider: p.name,
-    status: asHealthStatus(p.status === 'active' ? 'operational' : p.status),
+    status: asHealthStatus(p.status === 'active' || p.status === 'available' ? 'operational' : p.status),
     activeRequests: 0,
     failedRequests: 0,
     avgResponseTime: '—',
