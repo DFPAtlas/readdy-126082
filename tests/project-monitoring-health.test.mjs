@@ -155,10 +155,11 @@ test('missing, invalid and far-future timestamps are UNKNOWN for every outcome',
 });
 
 test('freshness allows bounded clock skew and rejects everything else', () => {
-  assert.equal(timestampKind(minsAhead(MAX_CLOCK_SKEW_SECONDS / 2), NOW), 'ok');
-  assert.equal(freshness(minsAhead(MAX_CLOCK_SKEW_SECONDS / 2), TH, NOW), 'fresh');
+  const withinSkew = new Date(NOW + MAX_CLOCK_SKEW_SECONDS * 1000).toISOString();
+  assert.equal(timestampKind(withinSkew, NOW), 'ok');
+  assert.equal(freshness(withinSkew, TH, NOW), 'fresh');
 
-  const beyondSkew = minsAhead(MAX_CLOCK_SKEW_SECONDS + 1);
+  const beyondSkew = new Date(NOW + (MAX_CLOCK_SKEW_SECONDS + 1) * 1000).toISOString();
   assert.equal(timestampKind(beyondSkew, NOW), 'future');
   assert.equal(freshness(beyondSkew, TH, NOW), 'none');
 
