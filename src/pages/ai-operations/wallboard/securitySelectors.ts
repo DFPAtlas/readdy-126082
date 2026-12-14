@@ -243,6 +243,22 @@ function connectionEvidence(c: AiToolConnectionRow): ConnectionEvidence {
     return statuses.every((status) => status === 'healthy') ? 'healthy' : 'unknown';
   }
 
+  if (c.connection_key === 'CON-NOTIFY') {
+    const check = getRuntimeHealthState().checks.find(
+      (row) => row.connection_key === 'in_app_notifications' &&
+        row.environment === 'production' && row.trigger_type === 'scheduled',
+    );
+    if (!check) return 'unknown';
+
+    const age = Date.now() - Date.parse(check.checked_at);
+    if (!Number.isFinite(age) || age < 0 || age > SCHEDULED_CHECK_FRESH_MS) return 'unknown';
+    if (check.status === 'healthy' && check.reachable === true && check.authenticated === true) {
+      return 'healthy';
+    }
+    if (check.status === 'degraded' || check.status === 'unavailable') return 'warning';
+    return 'unknown';
+  }
+
   const key = SCHEDULED_CONNECTION_KEYS[c.connection_key];
   const check = key
     ? getRuntimeHealthState().checks.find(
