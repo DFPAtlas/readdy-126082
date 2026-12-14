@@ -159,6 +159,35 @@ async function checkSupabase(admin: ReturnType<typeof createClient>, r: HealthRe
   return unavailable(r, "Database could not be read.", "unavailable", latencyMs);
 }
 
+async function checkAuthentication(r: HealthResult): Promise<HealthResult> {
+  const url = (Deno.env.get("SUPABASE_URL") ?? "").trim();
+  const key = (Deno.env.get("SUPABASE_ANON_KEY") ?? "").trim();
+  if (!url || !key) return notConfigured(r, "Authentication probe configuration is missing.");
+
+  const started = Date.now();
+  try {
+    const res = await fetchWithTimeout(
+      url.replace(/\/+$/, "") + "/auth/v1/settings",
+      { method: "GET", headers: { apikey: key } },
+      TIMEOUT_MS,
+    );
+    const latencyMs = Date.now() - started;
+    if (res.status === 401 || res.status === 403) return authFailed(r);
+    if (res.status === 429) return degraded(r, "Authentication settings probe was rate limited.", "rate_limited", latencyMs);
+    if (!res.ok) return unavailable(r, "Authentication settings endpoint is unavailable.", "unavailable", latencyMs);
+
+    const settings: unknown = await res.json();
+    if (!settings || typeof settings !== "object" || !("external" in settings) ||
+        !settings.external || typeof settings.external !== "object" || Array.isArray(settings.external)) {
+      return unavailable(r, "Authentication settings endpoint returned an unexpected response.", "unavailable", latencyMs);
+    }
+
+    return healthy(r, "Authentication settings reachable with project API key.", latencyMs, true);
+  } catch {
+    return unavailable(r, "Authentication settings could not be read.", "unavailable", Date.now() - started);
+  }
+}
+
 async function checkN8n(r: HealthResult): Promise<HealthResult> {
   const url = (Deno.env.get("N8N_URL") ?? "").trim();
   const apiKey = (Deno.env.get("N8N_API_KEY") ?? "").trim();
@@ -270,6 +299,7 @@ async function checkGitHub(r: HealthResult): Promise<HealthResult> {
 
 const ADAPTERS: Record<string, (admin: ReturnType<typeof createClient>, r: HealthResult) => Promise<HealthResult>> = {
   supabase: (a, r) => checkSupabase(a, r),
+  authentication: (_a, r) => checkAuthentication(r),
   n8n: (_a, r) => checkN8n(r),
   ollama: (_a, r) => checkOllama(r),
   openai: (_a, r) => checkOpenAI(r),
@@ -304,7 +334,7 @@ function uid(prefix: string): string {
 
 function systemDisplayName(system: string): string {
   const names: Record<string, string> = {
-    supabase: "Supabase", n8n: "n8n", ollama: "Ollama", openai: "OpenAI",
+    supabase: "Supabase", authentication: "Authentication", n8n: "n8n", ollama: "Ollama", openai: "OpenAI",
     anthropic: "Anthropic", resend: "Email (Resend)", stripe: "Stripe",
     github: "GitHub",
   };
