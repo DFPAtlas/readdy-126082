@@ -176,6 +176,7 @@ type ConnectionEvidence = 'excluded' | 'healthy' | 'warning' | 'failure' | 'unkn
 
 const SCHEDULED_CONNECTION_KEYS: Readonly<Partial<Record<string, string>>> = {
   'CON-SUPABASE': 'supabase',
+  'CON-AUTH': 'authentication',
   'CON-GITHUB': 'github',
   'CON-EMAIL': 'resend',
   'CON-STRIPE': 'stripe',
