@@ -92,6 +92,76 @@ function navItemActive(item: GroupItem, pathname: string, tab: string, items: Gr
     (pathname === other.to || pathname.startsWith(other.to + '/')));
 }
 
+function NotificationInbox({ userId }: { userId: string }) {
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [items, setItems] = useState<Array<{ id: string; title: string; message: string | null }>>([]);
+
+  useEffect(() => {
+    if (!open) return;
+
+    let active = true;
+    async function loadInbox() {
+      setLoading(true);
+      setFailed(false);
+      try {
+        const { data, error } = await supabase
+          .from('notifications')
+          .select('id,title,message')
+          .eq('recipient_user_id', userId)
+          .is('dismissed_at', null)
+          .or('expires_at.is.null,expires_at.gt.' + new Date().toISOString())
+          .order('created_at', { ascending: false })
+          .limit(20);
+        if (error) throw error;
+        if (active) setItems(data ?? []);
+      } catch {
+        if (active) setFailed(true);
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void loadInbox();
+    return () => { active = false; };
+  }, [open, userId]);
+
+  return (
+    <div className="relative" onKeyDown={(event) => {
+      if (event.key === 'Escape') setOpen(false);
+    }}>
+      <button
+        type="button"
+        aria-label="Notifications"
+        aria-expanded={open}
+        className="w-9 h-9 flex items-center justify-center text-foreground-400 hover:text-foreground-200 transition-colors cursor-pointer rounded-lg hover:bg-background-100"
+        onClick={() => {
+          if (!open) setLoading(true);
+          setOpen(!open);
+        }}
+      >
+        <i aria-hidden="true" className="ri-notification-3-line text-lg w-5 h-5 flex items-center justify-center"></i>
+      </button>
+      {open && (
+        <section aria-label="Notification inbox" className="absolute right-0 mt-2 w-72 max-w-[calc(100vw-2rem)] max-h-96 overflow-y-auto rounded-lg border border-background-200 bg-background-50 p-3 shadow-lg">
+          <h2 className="mb-2 text-sm font-semibold text-foreground-200">Notifications</h2>
+          {loading ? <p role="status" className="text-sm text-foreground-400">Loading notifications…</p>
+            : failed ? <p role="alert" className="text-sm text-foreground-400">Unable to load notifications. Reopen the inbox to retry.</p>
+            : items.length === 0 ? <p className="text-sm text-foreground-400">No notifications.</p>
+            : <ul className="space-y-3">
+                {items.map((item) => (
+                  <li key={item.id} className="break-words text-sm">
+                    <p className="font-medium text-foreground-200">{item.title}</p>
+                    {item.message && <p className="text-foreground-400">{item.message}</p>}
+                  </li>
+                ))}
+              </ul>}
+        </section>
+      )}
+    </div>
+  );
+}
+
 export default function AppLayout() {
   const auth = useAuth();
   const navigate = useNavigate();
@@ -290,9 +360,7 @@ export default function AppLayout() {
 
           <div className="flex items-center gap-3">
             <SearchTrigger />
-            <button className="w-9 h-9 flex items-center justify-center text-foreground-400 hover:text-foreground-200 transition-colors cursor-pointer rounded-lg hover:bg-background-100">
-              <i className="ri-notification-3-line text-lg w-5 h-5 flex items-center justify-center"></i>
-            </button>
+            {auth.user?.id && <NotificationInbox key={auth.user.id} userId={auth.user.id} />}
             <button
               onClick={handleLogout}
               className="hidden sm:flex items-center gap-2 text-sm text-foreground-400 hover:text-foreground-200 transition-colors cursor-pointer"
