@@ -21,7 +21,7 @@
 import { getGroupLiveData } from '@/pages/ai-operations/live/groupLiveDataStore';
 import { getOperationsHealthData } from '@/pages/ai-operations/wallboard/operationsHealthStore';
 import { getSecurityData } from '@/pages/ai-operations/wallboard/securityStore';
-import { getRuntimeHealthState } from '@/pages/ai-operations/runtime-health/runtimeHealthStore';
+import { getRuntimeHealthState, HAL_RUNTIME_NODE_KEY } from '@/pages/ai-operations/runtime-health/runtimeHealthStore';
 import { deriveBridgeNodeState } from '@/lib/ai-operations/runtimeBridge';
 import type { AiToolConnectionRow } from '@/lib/ai-operations';
 
@@ -198,6 +198,26 @@ function connectionEvidence(c: AiToolConnectionRow): ConnectionEvidence {
     if (!Number.isFinite(age) || Math.abs(age) > 150_000) return 'unknown';
 
     return snapshot.storage.status === 'healthy' ? 'healthy' : 'warning';
+  }
+
+  if (c.connection_key === 'CON-N8N') {
+    const heartbeat = getRuntimeHealthState().latestHeartbeatByNodeKey[HAL_RUNTIME_NODE_KEY];
+    const services = heartbeat?.local_services as Record<string, unknown> | null | undefined;
+    const statuses = ['n8n', 'n8n_secondary'].map((key) => {
+      const value = services?.[key];
+      if (!value || typeof value !== 'object') return null;
+      const service = value as Record<string, unknown>;
+      if (service.configured !== true) return null;
+
+      const sampledAt = service.sampled_at ?? service.last_check;
+      const age = typeof sampledAt === 'string' ? Date.now() - Date.parse(sampledAt) : NaN;
+      if (!Number.isFinite(age) || Math.abs(age) > 150_000) return null;
+
+      return service.status;
+    });
+
+    if (statuses.some((status) => status === 'degraded' || status === 'unavailable')) return 'warning';
+    return statuses.every((status) => status === 'healthy') ? 'healthy' : 'unknown';
   }
 
   const key = SCHEDULED_CONNECTION_KEYS[c.connection_key];
