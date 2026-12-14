@@ -19,6 +19,7 @@
 // ============================================================================
 
 import { getGroupLiveData } from '@/pages/ai-operations/live/groupLiveDataStore';
+import { getOperationsHealthData } from '@/pages/ai-operations/wallboard/operationsHealthStore';
 import { getSecurityData } from '@/pages/ai-operations/wallboard/securityStore';
 import { getRuntimeHealthState } from '@/pages/ai-operations/runtime-health/runtimeHealthStore';
 import { deriveBridgeNodeState } from '@/lib/ai-operations/runtimeBridge';
@@ -187,6 +188,18 @@ const SCHEDULED_CHECK_FRESH_MS = 21 * 60 * 1000;
 
 function connectionEvidence(c: AiToolConnectionRow): ConnectionEvidence {
   if (isOperationallyExcluded(c)) return 'excluded';
+
+  if (c.connection_key === 'CON-STORAGE') {
+    const { availability, snapshot } = getOperationsHealthData();
+    if (!availability || !snapshot?.sampled_at) return 'unknown';
+
+    const age = Date.now() - Date.parse(snapshot.sampled_at);
+    // Match the wallboard's live operations-health window.
+    if (!Number.isFinite(age) || Math.abs(age) > 150_000) return 'unknown';
+
+    return snapshot.storage.status === 'healthy' ? 'healthy' : 'warning';
+  }
+
   const key = SCHEDULED_CONNECTION_KEYS[c.connection_key];
   const check = key
     ? getRuntimeHealthState().checks.find(
