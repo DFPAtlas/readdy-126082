@@ -4,3 +4,7 @@
 # Keep the handler's signature, timestamp, identity, operation and node checks.
 [functions.runtime-bridge]
 verify_jwt = false
+
+# Authenticated by the handler's independent Svix signature and timestamp.
+[functions.resend-delivery-relay]
+verify_jwt = false
